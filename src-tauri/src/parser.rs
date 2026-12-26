@@ -244,6 +244,7 @@ fn parse_face(
         glyph_count: face.number_of_glyphs(),
         file_size,
         source,
+        part_of_windows: false,
         installable: installable(format),
         active: true,
     })
@@ -342,6 +343,7 @@ pub fn parse_bytes(raw: Vec<u8>, path: &Path, source: FontSource) -> Vec<FontFac
             glyph_count: 0,
             file_size,
             source,
+            part_of_windows: false,
             installable: installable(format),
             active: true,
         }];

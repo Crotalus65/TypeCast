@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
+  activeRank,
   clashesOf,
   computeFamilies,
   copyGroups,
@@ -10,6 +11,7 @@ import {
   filesToTurnOn,
   formatLabel,
   isDeletable,
+  lockOf,
   mainStyle,
   onlyInSynced,
   places,
@@ -69,6 +71,17 @@ test("a family is off, partly on, on for this PC, or on everywhere", () => {
   assert.equal(family([{ ...off, on: "here" }]).state, "here");
   assert.equal(family([{ ...off, on: "here" }, { ...bold, ...on }]).state, "some");
   assert.equal(family([{ ...off, source: "system", on: "windows" }]).state, "windows");
+});
+
+test("fonts of Windows and of other programs can't be turned off here, and say why", () => {
+  const os = face("C:\\Windows\\Fonts\\A.ttf", { source: "system", on: "windows", partOfWindows: true });
+  const other = face("C:\\Windows\\Fonts\\B.ttf", { source: "system", on: "windows", style: "Bold", weight: 700 });
+  const mine = face("D:\\Fonts\\C.ttf", { style: "Light", weight: 300 });
+  assert.deepEqual([[mine], [other, mine], [other, os]].map(lockOf), [null, "other", "os"]);
+  // One style with a switch gives the family a switch, next to the mark.
+  assert.deepEqual([family([os, other]).state, family([os, mine]).state], ["windows", "off"]);
+  const ranks = [[{ ...mine, ...on }, os], [other, mine], [os]].map((faces) => activeRank(family(faces)));
+  assert.deepEqual(ranks, [0, 1, 2]);
 });
 
 test("web fonts can be looked at, and never decide what the switch shows", () => {

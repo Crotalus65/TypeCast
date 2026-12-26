@@ -64,7 +64,7 @@ impl ScanResult {
                 hash.update(part);
                 hash.update([0]);
             }
-            hash.update([u8::from(f.active), u8::from(f.source == FontSource::User)]);
+            hash.update([f.active, f.source == FontSource::User, f.part_of_windows].map(u8::from));
         }
         for path in self.folders.iter().chain(&self.away) {
             hash.update(path);
@@ -188,9 +188,12 @@ pub fn read_all(
     let mut faces = Vec::new();
     let mut after = Files::with_capacity(rows.len());
     for (i, key, known, _) in rows {
+        let (path, source) = &files[i];
+        let shipped = *source == FontSource::System && crate::shipped::with_windows(path);
         for face in &known.faces {
             let mut face = face.clone();
-            face.source = files[i].1;
+            face.source = *source;
+            face.part_of_windows = shipped;
             faces.push(face);
         }
         after.insert(key, known);
@@ -374,6 +377,7 @@ mod tests {
         files[1].1 = FontSource::System;
         let faces = read(&reopened, &files, false);
         assert!(faces[0].source == FontSource::System && faces[1].source == FontSource::User);
+        assert!(!faces[0].part_of_windows, "another program put it there");
         // The revision tells whether there is anything new to show.
         let result = |fonts: &[FontFace], folder: &str| ScanResult {
             fonts: fonts.to_vec(),
@@ -385,6 +389,9 @@ mod tests {
         assert_ne!(first, result(&faces, "D:\\Fonts\\New").revision());
         let mut on = faces.clone();
         on[0].active = !on[0].active;
+        assert_ne!(first, result(&on, "D:\\Fonts").revision());
+        on[0] = faces[0].clone();
+        on[0].part_of_windows = true;
         assert_ne!(first, result(&on, "D:\\Fonts").revision());
         assert_ne!(first, result(&faces[1..], "D:\\Fonts").revision());
         let mut waiting = result(&faces, "D:\\Fonts");

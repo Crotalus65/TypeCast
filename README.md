@@ -1,4 +1,4 @@
-# TypeCast 0.27.2
+# TypeCast 0.28.0
 
 **Website and download:** https://crotalus65.github.io/TypeCast/
 
@@ -29,6 +29,14 @@ TypeCast is free software under the GNU General Public License, version 3, like 
 3. The program is not code-signed, so Windows may show "Windows protected your PC" the first time. Choose **More info**, then **Run anyway**. The release page lists SHA-256 checksums.
 
 TypeCast needs 64-bit Windows and the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and of up-to-date Windows 10 PCs. [README.txt](README.txt) is the manual, and says how to upgrade from an earlier version.
+
+## Changes in 0.28.0
+
+**Active** takes the place of **On** in the sidebar, and lists every font that other apps can use on the PC. On left out all fonts in `C:\Windows\Fonts`, also those that another font manager had put there. Your own fonts come first, then those of other programs, then those of Windows. A font that you turn off there leaves the list, so a message offers Undo.
+
+**OS** in red marks the fonts that are part of Windows and can't be turned off. Fonts that another program installed for all users say **Other program** instead. TypeCast can't turn those off either, but you can move them. The filter has a button for each kind, and [README.txt](README.txt) describes how to move fonts over from another font manager.
+
+**Hide**, next to Sample, rolls up the sample of a font that you have to keep but don't want to look at. The name, the tags and the switch stay. It is a tag called Hidden, so it is the same on all your PCs, is part of the backup and can be clicked in the sidebar. A font with only that tag still counts as untagged.
 
 ## Changes in 0.27.2
 
@@ -115,7 +123,7 @@ Build the interface first.
 
 - `pnpm test` covers the logic behind switches, selections, tags, folders, text files and proof sheets.
 - `tests/sync-core` runs the reconciliation engine, the profile decoder and the tag exchange against temporary folders and a simulated registry, on Windows or Linux. Set `ZFM_TEST_FONT` to a TrueType file if Arial on Windows or DejaVu Sans on Linux is missing.
-- `tests/ui` runs the production interface in a simulated page with a stand-in for Windows: first use, a selection across folders, the sample paragraph, families and single fonts, turning off and deleting, tags from two PCs, new family names, the character filter, an upgrade, changes from another PC and failures. Add part of a scenario's name to run only that one.
+- `tests/ui` runs the production interface in a simulated page with a stand-in for Windows: first use, a selection across folders, the sample paragraph, families and single fonts, turning off and deleting, active fonts of other programs and of Windows, hiding, tags from two PCs, new family names, the character filter, an upgrade, changes from another PC and failures. Add part of a scenario's name to run only that one.
 - The tests in `src-tauri` need Windows. They work in temporary folders, and with registry values that they remove again. Use a disposable account all the same.
 
 ## How it works
@@ -127,6 +135,7 @@ Build the interface first.
 | Everything the interface knows, lists and filters | `src/state/fontStore.ts` |
 | What the buttons do, with their questions | `src/state/actions.ts`, `src/state/synced.ts` |
 | Tags, sharing and merging | `src/lib/tagBook.ts`, `src/state/tags.ts` |
+| Which fonts are part of Windows | `src-tauri/src/shipped.rs` |
 | The sample paragraph, and reading text files | `src/state/sample.ts`, `src/lib/sampleText.ts` |
 | Characters that a font lacks | `src/lib/missing.ts` |
 | Proof sheets | `src/lib/proofPage.ts`, `src-tauri/src/proof.rs` |
@@ -140,6 +149,8 @@ Build the interface first.
 
 `scan_fonts` returns nothing but a revision if nothing changed. A font that is on can exist three times: in your library, in the synced folder and as the copy that Windows uses. `resolve` in `library.ts` turns those into one entry.
 
+`C:\Windows\Fonts` holds the fonts of Windows and those that other programs installed for all users. `shipped.rs` calls a font part of Windows if the account TrustedInstaller owns the file, or if the file has a second name, as everything in the component store (WinSxS) does. If Windows doesn't answer, it counts as part of Windows.
+
 A browser takes the characters that a font lacks from other fonts. So `missing.ts` puts a tiny font behind each one, with an empty box for every character. To find out what is missing, it measures the text twice, once with that font and once with one whose boxes are wider. `tools/missing-font.py` makes both.
 
 File handling is limited to local paths. Links, junctions, network drives and online-only files outside the synced folder are refused before they are opened. The interface can only navigate within itself, and TypeCast opens no network connections.
@@ -148,16 +159,17 @@ File handling is limited to local paths. Links, junctions, network drives and on
 
 - `data\state.json` has `"schema": 26`, as in 0.26.0. Before it changes a profile from an earlier version, TypeCast copies it to `data\state.before-0.26.json`. Collections, favorites and fields that TypeCast doesn't know stay in the file. `data\state.previous.json` is the version from before the last change. If you go back to it, the damaged file is kept as `data\state.damaged.json`. New in 0.27.0 are three settings: the sample paragraph, its size and the number of words. A text file itself is never copied.
 - `data\scan-cache.json` can be deleted at any time.
+- Hidden is an ordinary tag with the fixed id `hidden`. Earlier versions show it as a tag and don't roll anything up.
 - `TypeCast-Tags.json` and tag exports are still version 1. New in 0.27.2 is `seen` in `TypeCast-Tags.json`: how many times each PC has written the file, under the PC's name. That shows whether a file includes a PC's own last change. Earlier versions ignore it. Library backups are version 3. All earlier versions can be imported, also from ZFontManager and Character Witness 0.3.
 - Tag edits are merged against the last version that both sides agreed on, so removals travel too. If the same field changed on both sides, the local edit wins. A damaged or missing shared file is left alone until someone asks for a new one in Settings.
 - Folder names and registry names from ZFontManager stay as they are, so existing fonts keep working.
 
 ## What has been checked
 
-The Windows program and its tests were cross-compiled. 68 JavaScript tests, 32 engine tests, 35 tests of the Windows code and twelve simulated interface scenarios pass. The tests of the Windows code ran under Wine 9.
+The Windows program and its tests were cross-compiled. 70 JavaScript tests, 32 engine tests, 36 tests of the Windows code and 14 simulated interface scenarios pass. The tests of the Windows code ran under Wine 9.
 
 For 0.27.1, the complete interface was also run in Chrome against the real Windows code under Wine: upgrades from 0.25.3 and 0.26.0, the Sample window and its switch, two PCs with a simulated sync app between them, changes made while offline, a move to another synced folder, printing, deleting, backup and files that change on disk. In those runs, a plain folder stood in for the Recycle Bin.
 
 For the sample paragraph, the line breaks on the screen and on the page were compared for seven fonts at different sizes, and the list of missing characters was compared with the character tables of 295 fonts.
 
-Still to be checked on a real Windows PC: Show in File Explorer with a comma in the name, the browser engine without SmartScreen, the window and the notification area icon in WebView2, the file picker of the Sample window, the print window and printers, the Recycle Bin, and OneDrive or kDrive with online-only files.
+Still to be checked on a real Windows PC: which fonts are marked OS and which Other program, Show in File Explorer with a comma in the name, the browser engine without SmartScreen, the window and the notification area icon in WebView2, the file picker of the Sample window, the print window and printers, the Recycle Bin, and OneDrive or kDrive with online-only files.

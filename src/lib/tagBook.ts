@@ -119,6 +119,17 @@ export function tagGroups(book: Book, groups: [name: string, families: string[]]
   return next;
 }
 
+/** The tag behind the Hide button. It rolls up the sample of a font. */
+export const HIDDEN = "hidden";
+/** Known by its id, so you can rename it. A tag you made yourself and called Hidden will do as well. */
+export const hiddenTag = (book: Book): string =>
+  (book.labels.find((l) => l.id === HIDDEN) ?? book.labels.find((l) => nameKey(l.name) === HIDDEN))?.id ?? HIDDEN;
+export function hide(book: Book, families: string[], on: boolean): Book {
+  const id = hiddenTag(book);
+  const known = book.labels.some((l) => l.id === id);
+  return assign(on && !known ? setLabel(book, "Hidden", "#536E84", id) : book, "family", families, id, on);
+}
+
 export function deleteLabel(book: Book, id: string): Book {
   let result = book;
   for (const scope of scopes) result = assign(result, scope, Object.keys(book[scope]), id, false);
@@ -188,8 +199,10 @@ export interface Evidence {
   folders: Map<string, string>;
   all: string[];
 }
-export function matchesTags(values: string[], filter: TagFilter) {
-  if (filter.mode === "untagged") return !values.length;
+/** Hidden says nothing about what a font is for, so with only that it still needs a tag. */
+export const isUntagged = (values: string[], hidden: string) => values.every((id) => id === hidden);
+export function matchesTags(values: string[], filter: TagFilter, hidden = HIDDEN) {
+  if (filter.mode === "untagged") return isUntagged(values, hidden);
   if (!filter.ids.length) return true;
   return filter.mode === "all"
     ? filter.ids.every((id) => values.includes(id))
@@ -219,7 +232,10 @@ export function tagIndex(book: Book, fonts: Face[], root: string | null) {
   const byFace = new Map(fonts.map((face) => [face, describe(face)]));
   const hasName = (row: Evidence | undefined, q: string) =>
     !!row?.all.some((id) => byId.get(id)?.name.toLowerCase().includes(q));
-  return { byId, byFace, folderTags, hasName };
+  const hidden = hiddenTag(book);
+  /** Hidden by itself, or by a folder that all of its files are in. */
+  const isHidden = (faces: Face[]) => faces.every((face) => !!byFace.get(face)?.all.includes(hidden));
+  return { byId, byFace, folderTags, hasName, hidden, isHidden };
 }
 export type TagIndex = ReturnType<typeof tagIndex>;
 

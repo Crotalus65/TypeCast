@@ -68,7 +68,7 @@ export function Sidebar() {
   return (
     <aside className="sidebar" style={{ width }}>
       <NavRow nav={{ kind: "library" }} icon={<Library size={16} strokeWidth={1.5} />} label="All fonts" count={total} />
-      <NavRow nav={{ kind: "on" }} icon={<Power size={16} strokeWidth={1.5} />} label="On" count={on} />
+      <NavRow nav={{ kind: "on" }} icon={<Power size={16} strokeWidth={1.5} />} label="Active" count={on} />
       <div className="sidebar-scroll">
         <Section
           id="folders"

@@ -7,6 +7,7 @@ import {
   clashesFor,
   formatLabel,
   isDeletable,
+  lockOf,
   mainStyle,
   previewText,
   resting,
@@ -14,6 +15,7 @@ import {
   type Clash,
   type Face,
   type Family,
+  type Lock,
   type Style,
 } from "../lib/library";
 import { classifyLicense } from "../lib/license";
@@ -58,14 +60,25 @@ const states = {
   on: ["On", "On every PC that uses your synced folder."],
   here: ["On for this PC only", "Use the switch to turn it on for all your PCs."],
   off: ["Off", "Other apps don't see this font."],
-  windows: ["Always on", "This font belongs to Windows."],
   web: ["Web font", "Windows can't use WOFF and WOFF2 files as desktop fonts."],
 };
+const locked: Record<Lock, [string, string]> = {
+  os: ["Always on", "This font is part of Windows."],
+  other: [
+    "On, from another program",
+    "It is in the Windows fonts folder, so TypeCast can't turn it off. For a switch, keep a copy in one of your own folders and uninstall the font in the other program or in Windows Settings.",
+  ],
+};
 function OnRow({ family }: { family: Family }) {
+  const lock = lockOf(family.faces);
   const [title, text] =
     family.state === "some"
       ? [`${family.onCount} of ${family.switchable} styles are on`, "The switch turns the rest on. You can also switch single styles below."]
-      : states[family.state];
+      : family.state === "windows"
+        ? locked[lock ?? "os"]
+        : family.state === "off" && lock
+          ? ["Your own files are off", "The styles without a switch are always on."]
+          : states[family.state];
   return (
     <section className="on-row">
       <div>
@@ -231,7 +244,7 @@ function Clashes({ clashes }: { clashes: Clash[] }) {
               </button>
               <small>
                 {bytes(face.fileSize)}
-                {face.on === "windows" ? " · Windows" : face.on !== "off" ? " · On" : ""}
+                {face.on === "windows" ? (face.partOfWindows ? " · OS" : " · Other program") : face.on !== "off" ? " · On" : ""}
               </small>
               {face.on !== "windows" && (clash.live || face.on === "off") && (
                 <button className="btn" onClick={() => void useInstead(face, clash.files.filter((f) => f !== face))}>

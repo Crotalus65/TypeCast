@@ -9,7 +9,7 @@ import {
   type SyncStatus,
 } from "../lib/ipc";
 import { closestNode, folderKey, folderTrail, folderTree, isWithin, watchedRoots } from "../lib/folders";
-import { computeFamilies, familiesOf, places, resolve, type Face, type Family } from "../lib/library";
+import { activeRank, computeFamilies, familiesOf, places, resolve, type Face, type Family } from "../lib/library";
 import { standardText } from "../lib/sampleText";
 import { isPicked, nothing, pick, refresh, unpick, type Picked } from "../lib/selection";
 import {
@@ -49,7 +49,7 @@ export interface Filters {
   scripts: string[];
   formats: FontFormat[];
   features: string[];
-  source: "all" | "yours" | "windows";
+  source: "all" | "yours" | "other" | "os";
   variable: boolean;
   character: string;
 }
@@ -536,8 +536,9 @@ const inFolder = remember((fonts: Face[], path: string, root: string | null) =>
 );
 const pickedFaces = remember((picked: Picked) => [...picked.values()].flat());
 const onFamilies = remember(
-  (all: Map<string, Family>) => new Map([...all].filter(([, f]) => f.onCount > 0)),
+  (all: Map<string, Family>) => new Map([...all].filter(([, f]) => f.faces.some((x) => x.on !== "off"))),
 );
+/** Every font that other apps can use on this PC, also those that TypeCast can't turn off. */
 export const familiesOn = (s: State) => onFamilies(familiesOf(s.fonts));
 /** Everything in the current place, before tags, search and filters. */
 export function placeOf(s: State): Map<string, Family> {
@@ -559,9 +560,16 @@ const inOrder = (a: Family, b: Family) => alphabetical.compare(a.name, b.name);
 export const familiesPicked = (s: State): Family[] =>
   [...familiesOf(pickedFaces(s.selection)).values()].sort(inOrder);
 
+/** Whose files these are. A family can be in more than one of these groups. */
+function isFrom(source: Filters["source"], x: Face) {
+  if (source === "all") return true;
+  if (source === "yours") return x.source === "user";
+  return x.source === "system" && x.partOfWindows === (source === "os");
+}
+
 const tagged = remember((place: Map<string, Family>, index: TagIndex, filter: TagFilter) => {
   const faces = [...place.values()].flatMap((f) => f.faces);
-  return computeFamilies(faces.filter((f) => matchesTags(index.byFace.get(f)?.all ?? [], filter)));
+  return computeFamilies(faces.filter((f) => matchesTags(index.byFace.get(f)?.all ?? [], filter, index.hidden)));
 });
 
 export interface View {
@@ -580,6 +588,7 @@ const narrowed = remember(
     characterPaths: ReadonlySet<string> | null,
     sort: SortMode,
     notes: Record<string, string>,
+    active: boolean,
   ): View => {
     const q = search.trim().toLowerCase();
     const families = [...all.values()].filter(
@@ -588,8 +597,7 @@ const narrowed = remember(
         f.scripts.every((x) => family.scripts.includes(x)) &&
         (!f.formats.length || f.formats.some((x) => family.formats.includes(x))) &&
         f.features.every((x) => family.features.includes(x)) &&
-        (f.source === "all" ||
-          (f.source === "windows") === family.faces.every((x) => x.source === "system")) &&
+        family.faces.some((x) => isFrom(f.source, x)) &&
         (!f.variable || family.isVariable) &&
         (!f.character ||
           !characterPaths ||
@@ -607,7 +615,8 @@ const narrowed = remember(
       size: (a, b) => b.totalSize - a.totalSize,
       glyphs: (a, b) => b.glyphCount - a.glyphCount,
     };
-    families.sort((a, b) => first[sort](a, b) || inOrder(a, b));
+    const group = active ? (a: Family, b: Family) => activeRank(a) - activeRank(b) : () => 0;
+    families.sort((a, b) => group(a, b) || first[sort](a, b) || inOrder(a, b));
     return { families, byName: new Map(families.map((x) => [x.name, x])), all };
   },
 );
@@ -615,7 +624,7 @@ export function viewOf(s: State): View {
   const index = tagsOf(s);
   const place = placeOf(s);
   const all = filtering(s.tagFilter) ? tagged(place, index, s.tagFilter) : place;
-  return narrowed(all, index, s.search, s.filters, s.characterPaths, s.sort, s.notes);
+  return narrowed(all, index, s.search, s.filters, s.characterPaths, s.sort, s.notes, s.nav.kind === "on");
 }
 /** What the details panel shows. */
 export function openedFamily(s: State): Family | null {

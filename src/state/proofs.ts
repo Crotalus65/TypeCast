@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { folderLabel, isWithin } from "../lib/folders";
 import { places, type Face } from "../lib/library";
 import { uniqueFaces } from "../lib/proofModel";
+import { isUntagged } from "../lib/tagBook";
 import { toast } from "../design/primitives/Toast";
 import { tagsOf, useFontStore, viewOf } from "./fontStore";
 
@@ -24,7 +25,7 @@ export function printTag(id: string | null) {
   const index = tagsOf(s);
   const wanted = s.fonts.filter((f) => {
     const all = index.byFace.get(f)?.all ?? [];
-    return id === null ? !all.length : all.includes(id);
+    return id === null ? isUntagged(all, index.hidden) : all.includes(id);
   });
   print(id === null ? "Untagged" : (index.byId.get(id)?.name ?? ""), wanted);
 }

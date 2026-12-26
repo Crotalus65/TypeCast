@@ -6,7 +6,8 @@ import { fileName } from "./text.ts";
 /**
  * all: in the synced folder, so on for every PC that uses it.
  * here: registered on this PC alone, by an older version or by Windows.
- * windows: installed for all users of this PC. Never changed.
+ * windows: installed for all users of this PC, by Windows itself or by another
+ * program. Never changed.
  */
 export type On = "all" | "here" | "windows" | "off";
 
@@ -125,6 +126,17 @@ function plainness(face: FontFace) {
 export function representative<T extends FontFace>(faces: T[]): T {
   return faces.reduce((a, b) => (plainness(a) <= plainness(b) ? a : b));
 }
+
+/** Why a font can't be turned off here: it is part of Windows, or it was installed by another program. */
+export type Lock = "os" | "other";
+export function lockOf(faces: Face[]): Lock | null {
+  const locked = faces.filter((f) => f.on === "windows");
+  if (!locked.length) return null;
+  return locked.some((f) => f.partOfWindows) ? "os" : "other";
+}
+/** The order in Active: your own fonts, those of other programs, those of Windows. */
+export const activeRank = (family: Family) =>
+  family.onCount ? 0 : lockOf(family.faces) === "other" ? 1 : 2;
 
 function styleState(faces: Face[]): Style["state"] {
   const has = (on: On) => faces.some((f) => f.on === on);

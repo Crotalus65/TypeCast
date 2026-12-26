@@ -2,6 +2,7 @@ import { open, save } from "@tauri-apps/plugin-dialog";
 import { folderMoves, moveFolderTags, type FolderMove } from "../lib/folderTransfer";
 import { folderKey } from "../lib/folders";
 import { ipc } from "../lib/ipc";
+import type { Family } from "../lib/library";
 import {
   decodeWorkspace,
   exportTags,
@@ -9,6 +10,7 @@ import {
   folderDisplay,
   followRenames,
   freshId,
+  hide,
   ids,
   importTags,
   joinShared,
@@ -26,7 +28,7 @@ import {
 import { plural, readJson } from "../lib/text";
 import { toast } from "../design/primitives/Toast";
 import { confirm } from "./ask";
-import { savePrefs, useFontStore } from "./fontStore";
+import { savePrefs, tagsOf, useFontStore } from "./fontStore";
 
 const NOT_READY = "TypeCast couldn't load your tags.";
 const NOT_SAVED = "Couldn't save your tags.";
@@ -76,6 +78,21 @@ export async function editTags(edit: (book: Book) => Book): Promise<boolean> {
     toast.error(NOT_SAVED, String(e));
     return false;
   }
+}
+
+/** The Hide button is a tag, so it travels to your other PCs and into the backup. */
+export async function hideFamily({ name, faces }: Family, on: boolean) {
+  if (!(await editTags((book) => hide(book, [name], on))) || on) return;
+  // The tag can also be on a folder or on single files. The button doesn't touch those.
+  const { isHidden, byFace, hidden, byId } = tagsOf(useFontStore.getState());
+  if (!isHidden(faces)) return;
+  const root = useFontStore.getState().syncStatus.path;
+  const folder = faces.map((f) => byFace.get(f)?.folders.get(hidden)).find(Boolean);
+  const tag = byId.get(hidden)?.name;
+  toast.info(
+    `${name} is still hidden`,
+    `The tag ${tag} is on ${folder ? `the folder ${folderDisplay(folder, root)}` : "its files"}. Take it off there.`,
+  );
 }
 
 /** Collections and favorites did the work of tags. Turn them into tags, once. */

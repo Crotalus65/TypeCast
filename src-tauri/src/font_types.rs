@@ -66,6 +66,9 @@ pub struct FontFace {
     pub glyph_count: u16,
     pub file_size: u64,
     pub source: FontSource,
+    /// Came with Windows. Other programs install fonts in the same folder.
+    #[serde(default)]
+    pub part_of_windows: bool,
     pub installable: bool,
     pub active: bool,
 }

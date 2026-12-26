@@ -34,6 +34,7 @@ const font = (path, family, style = "Regular", over = {}) => ({
   glyphCount: 200,
   fileSize: 40000,
   source: "user",
+  partOfWindows: false,
   installable: true,
   active: false,
   ...over,
@@ -49,7 +50,7 @@ const LIBRARY = [
     isVariable: true,
     axes: [{ tag: "wght", min: 100, default: 100, max: 900 }],
   }),
-  font("C:\\Windows\\Fonts\\arial.ttf", "Arial", "Regular", { source: "system", active: true }),
+  font("C:\\Windows\\Fonts\\arial.ttf", "Arial", "Regular", { source: "system", partOfWindows: true, active: true }),
 ];
 
 /** Keeps files, registrations and tags the way the Rust side does. */
@@ -502,24 +503,24 @@ const scenarios = {
       synced: [["Set 1\\Cardo-Regular.ttf", cardo], ["Set 1\\Cardo-Bold.ttf", bold], ["Lora\\Lora.ttf", lora], ["Crimson\\Crimson.ttf", gone]],
       here: new Set(["D:\\Fonts\\Sans\\Lato.ttf"]),
     });
-    await a.nav("On");
-    assert.deepEqual(a.cards(), ["Cardo", "Crimson", "Lato", "Lora"]);
+    await a.nav("Active");
+    assert.deepEqual(a.cards(), ["Cardo", "Crimson", "Lato", "Lora", "Arial"]);
     assert.equal(a.state("Lato"), "mixed", "on for this PC only");
     // Your folders have Cardo, so nothing can get lost. Undo puts it back in place.
     await a.tick("Cardo");
     await a.tick("Lato");
     await a.button("Turn off", ".picked");
     assert.equal(a.question(), null);
-    assert.deepEqual(a.cards(), ["Crimson", "Lora"]);
+    assert.deepEqual(a.cards(), ["Crimson", "Lora", "Arial"]);
     await a.button("Undo", ".toaster");
     await sleep(100);
-    assert.deepEqual(a.cards(), ["Cardo", "Crimson", "Lato", "Lora"]);
+    assert.deepEqual(a.cards(), ["Cardo", "Crimson", "Lato", "Lora", "Arial"]);
     assert(a.s.synced.some(([p]) => p === "Set 1\\Cardo-Bold.ttf") && a.s.here.size === 1);
     // This is the last copy that this PC knows of.
     await a.switch("Crimson");
     assert.match(a.question(), /^Turn off Crimson\?.*nowhere else/);
     await a.answer("Turn off");
-    assert.deepEqual(a.cards(), ["Cardo", "Lato", "Lora"]);
+    assert.deepEqual(a.cards(), ["Cardo", "Lato", "Lora", "Arial"]);
     // From the bar, Undo is only offered for what it can put back.
     a.s.synced.push(["Crimson\\Crimson.ttf", gone]);
     await a.emit("fonts:changed");
@@ -540,7 +541,7 @@ const scenarios = {
     assert.match(a.text(".toast").at(-1), /Crimson can only come back from the Recycle Bin\.Undo$/);
     await a.button("Undo", ".toaster");
     await sleep(100);
-    assert.deepEqual(a.cards(), ["Cardo", "Lato", "Lora"]);
+    assert.deepEqual(a.cards(), ["Cardo", "Lato", "Lora", "Arial"]);
     // Deleting a font that is on turns it off first, and always asks.
     await a.nav("All fonts");
     await a.click(a.card("Lora"));
@@ -556,6 +557,110 @@ const scenarios = {
     assert.deepEqual(a.calls("delete_fonts"), [{ paths: [lora.path] }]);
     assert(!a.cards().includes("Lora") && !a.s.synced.some(([p]) => p.startsWith("Lora")));
     a.done();
+  },
+
+  async "active fonts, also those that others turned on"() {
+    const [cardo, bold, lora] = LIBRARY;
+    const system = (file, family, over) =>
+      font("C:\\Windows\\Fonts\\" + file, family, "Regular", { source: "system", active: true, ...over });
+    const lib = [
+      ...LIBRARY,
+      // Installed by another font manager. Of Lato, your folder has a copy.
+      system("Bembo.ttf", "Bembo"),
+      system("Lato.ttf", "Lato", { contents: "D:\\Fonts\\Sans\\Lato.ttf" }),
+      // Part of Windows, in two families of which one also has a file of yours.
+      system("msyh.ttc", "Microsoft YaHei", { partOfWindows: true }),
+      system("georgia.ttf", "Georgia", { partOfWindows: true }),
+      font("D:\\Fonts\\Serif\\Georgia-Bold.ttf", "Georgia", "Bold"),
+    ];
+    const a = await open({ lib, synced: [["Cardo\\Cardo-Regular.ttf", cardo], ["Cardo\\Cardo-Bold.ttf", bold], ["Lora\\Lora.ttf", lora]] });
+    await a.nav("Active");
+    assert.equal(a.text(".view-title")[0], "Active");
+    assert.equal(a.text(".sidebar .nav-row")[1], "Active7");
+    // Yours come first, then those of the other program, then those of Windows.
+    const active = ["Cardo", "Lora", "Bembo", "Lato", "Arial", "Georgia", "Microsoft YaHei"];
+    assert.deepEqual(a.cards(), active);
+    const mark = (family) => a.card(family, ":is(.os-mark, .fixed-state)")?.textContent ?? null;
+    assert.deepEqual(active.map(mark), [null, null, "Other program", "Other program", "OS", "OS", "OS"]);
+    assert.deepEqual(active.map(a.state), ["true", "true", undefined, undefined, undefined, "false", undefined]);
+    // A font that you turn off leaves the list, with a way back.
+    await a.switch("Lora");
+    assert.deepEqual(a.cards(), active.filter((f) => f !== "Lora"));
+    assert.match(a.text(".toast").at(-1), /^Turned off LoraOn all your PCs\.Undo$/);
+    await a.button("Undo", ".toaster");
+    await sleep(100);
+    assert.deepEqual(a.cards(), active);
+    // Everywhere else, the switch itself is enough.
+    const toasts = a.all(".toast").length;
+    await a.nav("All fonts");
+    await a.switch("Lora");
+    assert.equal(a.state("Lora"), "false");
+    assert.equal(a.all(".toast").length, toasts);
+    // The filter finds what the other program installed, to move it.
+    await a.click(a.d.querySelector("button[aria-label='Filters']"));
+    await a.button("Other programs", ".filters");
+    assert.deepEqual(a.cards(), ["Bembo", "Lato"]);
+    await a.button("OS", ".filters");
+    assert.deepEqual(a.cards(), ["Arial", "Georgia", "Microsoft YaHei"]);
+    await a.button("Yours", ".filters");
+    assert.deepEqual(a.cards(), ["Cardo", "Georgia", "Jost", "Lato", "Lora", "Roboto"]);
+    await a.click(a.card("Lato"));
+    assert.match(a.text(".on-row")[0], /^On, from another program/);
+    await a.click(a.card("Georgia"));
+    assert.match(a.text(".on-row")[0], /^Your own files are off/);
+    // The other font manager lets go of Lato. Now it has its switch.
+    a.s.lib = a.s.lib.filter((f) => f.path !== "C:\\Windows\\Fonts\\Lato.ttf");
+    await a.emit("fonts:changed");
+    await sleep(1200);
+    assert.deepEqual([mark("Lato"), a.state("Lato")], [null, "false"]);
+    a.done();
+  },
+
+  async "hiding a sample"() {
+    const a = await open();
+    const hide = (family) => a.card(family, ".hide-button");
+    const shows = (family) => !!a.card(family, ":is(.card-preview, .card-styles)");
+    const pressed = (family) => hide(family).getAttribute("aria-pressed");
+    assert(shows("Arial") && shows("Cardo"));
+    await a.click(hide("Arial"));
+    assert.deepEqual([shows("Arial"), pressed("Arial"), hide("Arial").textContent], [false, "true", "Hidden"]);
+    assert.equal(a.d.querySelector(".detail"), null, "it opens no details");
+    // Name, tags and the mark or switch stay. The button says it, so no tag has to.
+    assert(a.card("Arial", ".card-name") && a.card("Arial", ".tag-add") && a.card("Arial", ".os-mark"));
+    assert.equal(a.card("Arial", ".tag-chip"), null);
+    // A family rolls up with its styles. "Show every style" leaves it alone, its own button doesn't.
+    await a.click(a.card("Cardo", ".card-expand"));
+    await a.click(hide("Cardo"));
+    assert(!shows("Cardo") && a.card("Cardo", ".pill-toggle"));
+    await a.click(a.d.querySelector("button[aria-label='Show every style']"));
+    assert(!shows("Cardo"));
+    await a.click(a.card("Cardo", ".card-expand"));
+    assert(shows("Cardo"));
+    // It is a tag, so it lists what is hidden and goes to your other PCs.
+    const tags = () => a.text(".sidebar .tag-line, .sidebar .nav-row").filter((t) => /^(Hidden|Untagged)/.test(t));
+    assert.deepEqual([...new Set(tags())], ["Hidden2", "Untagged6"], "hidden fonts still count as untagged");
+    assert.deepEqual(Object.keys(JSON.parse(a.s.shared[ROOT]).book.family).sort(), ["Arial", "Cardo"]);
+    const shared = copy(a.s.shared);
+    const b = await open({ shared });
+    assert.equal(b.card("Arial", ".hide-button").getAttribute("aria-pressed"), "true");
+    assert.equal(b.card("Arial", ".card-preview"), null);
+    b.done();
+    await a.click(hide("Arial"));
+    assert.deepEqual([shows("Arial"), pressed("Arial")], [true, "false"]);
+    assert.deepEqual(Object.keys(a.s.tags.book.family), ["Cardo"]);
+    // The compact list has no samples, so it has no button for this.
+    await a.click(a.d.querySelector("button[aria-label='Compact list']"));
+    assert.equal(a.d.querySelector(".hide-button"), null);
+    a.done();
+    // A whole folder can have the tag. Then the button says where to take it off.
+    const { tags: saved } = copy({ ...a.s, here: 0 });
+    saved.book.family = {};
+    saved.book.folder = { "local:d:/fonts/sans": ["hidden"] };
+    const c = await open({ tags: saved });
+    assert.deepEqual(c.all(".hide-button.is-hidden").map((el) => el.closest("[data-family]").dataset.family), ["Jost", "Lato", "Roboto"]);
+    await c.click(c.card("Lato", ".hide-button"));
+    assert.match(c.text(".toast").at(-1), /^Lato is still hiddenThe tag Hidden is on the folder .*sans\. Take it off there\.$/i);
+    c.done();
   },
 
   async "an earlier version's collections, favorites and settings"() {

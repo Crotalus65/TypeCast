@@ -1,4 +1,4 @@
-TypeCast 0.27.2
+TypeCast 0.28.0
 Windows x64 portable edition
 
 TypeCast shows you all your fonts, lets you pick the right ones, and keeps
@@ -14,9 +14,9 @@ Do this on each of your PCs.
    keep the data folder. It holds your tags, notes and settings.
 4. Start TypeCast.exe.
 
-The first start of version 0.27.2 reads all your fonts again and takes longer
-than usual. Update every PC, because a PC with an earlier version can still
-lose tag changes that it makes itself.
+If you come from a version before 0.27.2, the first start reads all your
+fonts again and takes longer than usual. Update every PC, because a PC with
+such a version can still lose tag changes that it makes itself.
 
 Fonts that were on stay on. If you come from a version before 0.26, your
 collections and favorites become tags with the same names, and your old
@@ -46,16 +46,37 @@ font file into your synced folder, and every PC that uses that folder turns
 it on. Off moves that copy to the Recycle Bin. Your own file stays where it
 is. If the copy is the only one this PC knows of, TypeCast asks first.
 
-- On, in the sidebar, lists every font that is on. It also shows files in
-  the synced folder that need a look, and why.
+- Active, in the sidebar, lists every font that other apps can use on this
+  PC: first your own, then those of other programs, then those of Windows. A
+  font that you turn off there leaves the list, and Undo brings it back. At
+  the top, Active also shows files in the synced folder that need a look.
 - Fonts that an earlier version turned on for one PC are marked "This PC
-  only". Use the switch, or the button at the top of On, to turn them on for
+  only". Use the switch, or the button at the top of Active, to turn them on for
   all your PCs.
-- Fonts that belong to Windows show a lock. TypeCast leaves them alone.
+- A red OS marks the fonts that are part of Windows. They are always on.
+- Other program marks the fonts that something else installed for all users,
+  such as another font manager. TypeCast can't turn those off either. The
+  next section says how to move them.
 - If your folders hold two different files of the same font, open the font
   and choose Use this one. If they hold the separate styles and a variable
   font, the switch uses the separate styles. The variable font has its own
   switch in the list of styles.
+
+Moving fonts over from another font manager
+
+Fonts that another program put in C:\Windows\Fonts have no switch, because
+only that program or Windows can take them out. To use them with TypeCast:
+
+1. Open Filters, the funnel at the top, and choose Other programs.
+2. Select the fonts that you want to move and don't have in a folder of your
+   own yet. In the bar, open More and choose Copy files to a folder. Pick a
+   folder that TypeCast lists.
+3. Uninstall the fonts in the other program, or in Windows under Settings,
+   Personalization, Fonts. Leave the fonts marked OS alone.
+4. In TypeCast, they now have a switch. Turn on the ones you want.
+
+Keep the originals in your own folders. The synced folder is only for the
+copies that TypeCast makes of the fonts that are on.
 
 Selecting fonts
 
@@ -93,6 +114,19 @@ A button such as 8 styles, next to the switch, marks a family. The switch
 turns on all eight. Click the button to see each style, with a switch of its
 own. A single font has no such button. In the compact list, a family has the
 number of its styles in bold.
+
+Hiding a sample
+
+Hide, next to Sample, is for fonts that you have to keep but don't want to
+look at. It rolls up the sample of the whole family. The name, the tags and
+the switch stay, and the button says Hidden. Click it again to bring the
+sample back.
+
+Hide works through a tag called Hidden, so it goes to your other PCs and into
+the backup. Click the tag in the sidebar to list everything you have hidden.
+To hide many fonts at once, select them, click Tag and choose Hidden. It
+appears there once you have hidden a font. The compact list shows no samples,
+so it has no such button.
 
 Seeing a whole paragraph
 
@@ -194,7 +228,8 @@ Where did it go?
   Compare             Select fonts, then Sample, Show selected or Print
   Activate            The switch, now for all PCs
   Activate for now    Turn it on, and off again later
-  Synced folder page  On, in the sidebar
+  Synced folder page  Active, in the sidebar
+  On, in the sidebar  Active, in the same place
   Collections         Tags
   Favorites           The tag Favorites
   Trash               The Windows Recycle Bin
@@ -225,4 +260,4 @@ https://github.com/Crotalus65/TypeCast/issues, not to the original project.
 
 TypeCast is free software under the GNU General Public License, version 3.
 See LICENSE and THIRD-PARTY-NOTICES.txt. The source code comes separately, as
-TypeCast-0.27.2-Source.zip.
+TypeCast-0.28.0-Source.zip.

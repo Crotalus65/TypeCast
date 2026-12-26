@@ -121,7 +121,8 @@ const formatNames: [FontFormat, string][] = [
 const sources = [
   ["all", "All"],
   ["yours", "Yours"],
-  ["windows", "Windows"],
+  ["other", "Other programs"],
+  ["os", "OS"],
 ] as const;
 const wantedFeatures = ["smcp", "onum", "swsh", "salt", "dlig", "frac"];
 

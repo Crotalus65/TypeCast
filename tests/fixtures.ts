@@ -30,6 +30,7 @@ export function face(path: string, over: Partial<Face> = {}): Face {
     glyphCount: 0,
     fileSize: 1000,
     source: "user",
+    partOfWindows: false,
     installable: true,
     active: false,
     on: "off",

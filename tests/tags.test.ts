@@ -9,6 +9,8 @@ import {
   exportTags,
   folderId,
   fromFamilies,
+  HIDDEN,
+  hide,
   ids,
   importTags,
   joinShared,
@@ -119,6 +121,25 @@ test("a font that is on has the tags of your folder and of the synced folder", (
   assert.equal(matchesTags(["a"], { mode: "any", ids: ["a", "b"] }), true);
   assert.equal(matchesTags([], { mode: "untagged", ids: [] }), true);
   assert.equal(matchesTags(["a"], { mode: "untagged", ids: [] }), false);
+});
+
+test("Hide is a tag that two PCs can make on their own, and that says nothing about a font", () => {
+  const here = hide(initial, ["Roman"], true);
+  const there = hide(initial, ["Gothic"], true);
+  assert.deepEqual(here.labels.at(-1), { id: HIDDEN, name: "Hidden", color: "#536E84" });
+  const both = mergeTags(here, there, initial);
+  assert.deepEqual([both.labels.length, both.family], [3, { Roman: [HIDDEN], Gothic: [HIDDEN] }]);
+  assert.deepEqual(read(hide(both, ["Roman"], false).family), { Gothic: [HIDDEN] });
+  assert.equal(hide(initial, ["Roman"], false), initial, "showing a font makes no tag");
+  // Your own tag of that name is used, and a new name for the tag changes nothing.
+  const own = hide(setLabel(initial, "hidden", "#aaaaaa", "mine"), ["Roman"], true);
+  assert.deepEqual([own.labels.length, read(own.family)], [3, { Roman: ["mine"] }]);
+  const renamed = setLabel(here, "Rolled up", "#aaaaaa", HIDDEN);
+  const roman = face("D:\\Fonts\\R.ttf", sha);
+  for (const book of [here, own, renamed]) assert.equal(tagIndex(book, [roman], null).isHidden([roman]), true);
+  assert.equal(tagIndex(initial, [roman], null).isHidden([roman]), false);
+  assert.equal(matchesTags([HIDDEN], { mode: "untagged", ids: [] }, HIDDEN), true);
+  assert.equal(matchesTags([HIDDEN, "a"], { mode: "untagged", ids: [] }, HIDDEN), false);
 });
 
 test("collections and favorites become tags, joining a tag of the same name", () => {

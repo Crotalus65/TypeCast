@@ -39,7 +39,7 @@ function Title() {
   if (nav.kind === "folder") return <Trail path={nav.path} />;
   return (
     <h1 className="view-title">
-      {nav.kind === "on" ? "On" : nav.kind === "selected" ? "Selected fonts" : "All fonts"}
+      {nav.kind === "on" ? "Active" : nav.kind === "selected" ? "Selected fonts" : "All fonts"}
     </h1>
   );
 }

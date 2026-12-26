@@ -16,6 +16,7 @@ import {
   folderId,
   freshId,
   ids,
+  isUntagged,
   nameKey,
   noTags,
   setLabel,
@@ -92,8 +93,8 @@ export function TagsPanel() {
       const found = new Set<string>();
       for (const face of family.faces) {
         const all = index.byFace.get(face)?.all ?? [];
-        if (all.length) all.forEach((id) => found.add(id));
-        else found.add("");
+        all.forEach((id) => found.add(id));
+        if (isUntagged(all, index.hidden)) found.add("");
       }
       for (const id of found) totals.set(id, (totals.get(id) ?? 0) + 1);
     }
@@ -234,7 +235,8 @@ export function FamilyTags({ family, full = false }: { family: Family; full?: bo
   const index = useFontStore(tagsOf);
   const root = useFontStore((s) => s.syncStatus.path);
   const rows = family.faces.map((f) => index.byFace.get(f)).filter((r): r is Evidence => !!r);
-  const all = [...new Set(rows.flatMap((r) => r.all))];
+  // A card says so with its Hide button. The details also say where it comes from.
+  const all = [...new Set(rows.flatMap((r) => r.all))].filter((id) => full || id !== index.hidden);
   // Your own tags first, then those that come from a folder.
   all.sort((a, b) => Number(onFamily(b, rows)) - Number(onFamily(a, rows)));
   const visible = full ? all : all.slice(0, 4);

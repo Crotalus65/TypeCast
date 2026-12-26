@@ -129,7 +129,9 @@ async function undoOff(names: string[], files: FileToAdd[], here: string[]) {
 }
 
 export function flip(faces: Face[], on: boolean) {
-  void (on ? turnOn(faces, true) : turnOff(faces, true));
+  // In Active, a font leaves the list with its switch. So offer a way back.
+  const leaves = store().nav.kind === "on";
+  void (on ? turnOn(faces, true) : turnOff(faces, !leaves));
 }
 
 /** Two files claim to be the same font. Keep one of them on. */
@@ -143,7 +145,7 @@ export async function useInstead(face: Face, others: Face[]) {
 export async function deleteFiles(faces: Face[]): Promise<boolean> {
   const files = new Map(faces.filter(isDeletable).map((f) => [f.path, f]));
   if (!files.size) {
-    toast.info("Nothing to delete", "Fonts that belong to Windows, and copies in the synced folder, stay.");
+    toast.info("Nothing to delete", "Fonts in the Windows folder, and copies in the synced folder, stay.");
     return false;
   }
   const doomed = faces.filter((f) => files.has(f.path));

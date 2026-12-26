@@ -9,6 +9,7 @@ mod proof;
 mod registry;
 mod repair;
 mod scanner;
+mod shipped;
 mod startup;
 mod store;
 mod sync_core;

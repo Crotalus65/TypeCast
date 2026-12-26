@@ -1,16 +1,16 @@
-import { AlertTriangle, ChevronDown, Lock } from "lucide-react";
+import { AlertTriangle, ChevronDown, Lock as LockIcon } from "lucide-react";
 import { memo, useEffect, useState, type ReactNode } from "react";
 import { openMenu } from "../design/primitives/ContextMenu";
 import { PillToggle } from "../design/primitives/PillToggle";
 import { useFontCss } from "../lib/fontLoader";
 import { useInkPadding } from "../lib/inkFit";
-import { clashesFor, formatLabel, previewText, type Family, type Style } from "../lib/library";
+import { clashesFor, formatLabel, lockOf, previewText, type Family, type Lock, type Style } from "../lib/library";
 import { familyMenu } from "../lib/menus";
 import { isPicked } from "../lib/selection";
 import { number } from "../lib/text";
 import { flip } from "../state/actions";
-import { SIZES, useFontStore } from "../state/fontStore";
-import { SampleButton } from "./SampleButton";
+import { SIZES, tagsOf, useFontStore } from "../state/fontStore";
+import { HideButton, SampleButton } from "./SampleButton";
 import { SelectBox } from "./SelectBox";
 import { FamilyTags } from "./Tags";
 
@@ -28,19 +28,34 @@ export function FormatBadge({ family }: { family: Family }) {
 }
 
 const webHint = "Windows can't use WOFF and WOFF2 files as desktop fonts. You can look at them here.";
+const locks: Record<Lock, [mark: string, hint: string]> = {
+  os: ["OS", "This font is part of Windows, so it is always on."],
+  other: [
+    "Other program",
+    "Another program installed this font in the Windows fonts folder. TypeCast can't turn it off there.",
+  ],
+};
+function LockMark({ lock }: { lock: Lock }) {
+  const [mark, hint] = locks[lock];
+  return (
+    <span className={lock === "os" ? "os-mark" : "fixed-state"} title={hint}>
+      <LockIcon size={lock === "os" ? 11 : 12} strokeWidth={lock === "os" ? 2.5 : 2} />
+      {mark}
+    </span>
+  );
+}
+
 /** The one switch: on for all PCs, or off. Children go right next to it. */
 export function OnSwitch({ family, style, children }: { family: Family; style?: Style; children?: ReactNode }) {
   const busy = useFontStore((s) => s.busy.has(family.name));
-  const { state } = style ?? family;
+  const { state, faces } = style ?? family;
+  const lock = lockOf(faces);
   const name = style ? `${family.name} ${style.style}` : family.name;
-  if (state === "windows")
+  if (state === "windows" && lock)
     return (
       <span className="on-switch">
         {children}
-        <span className="fixed-state" title="This font belongs to Windows, so it is always on.">
-          <Lock size={12} />
-          Windows
-        </span>
+        <LockMark lock={lock} />
       </span>
     );
   if (state === "web")
@@ -54,6 +69,8 @@ export function OnSwitch({ family, style, children }: { family: Family; style?: 
     );
   return (
     <span className="on-switch">
+      {/* Some files of this font can't be turned off, but others have a switch. */}
+      {lock && <LockMark lock={lock} />}
       {state === "here" && (
         <span
           className="fixed-state"
@@ -67,7 +84,7 @@ export function OnSwitch({ family, style, children }: { family: Family; style?: 
         on={state === "on"}
         mixed={state === "here" || state === "some"}
         busy={busy}
-        onChange={(on) => flip((style ?? family).faces, on)}
+        onChange={(on) => flip(faces, on)}
         label={
           state === "on"
             ? `Turn off ${name}`
@@ -125,11 +142,13 @@ export const FamilyCard = memo(function FamilyCard({ family }: { family: Family 
   const picked = useFontStore((s) => isPicked(s.selection, family));
   const opened = useFontStore((s) => s.opened === family.name);
   const expandAll = useFontStore((s) => s.expandStyles);
-  const [expanded, setExpanded] = useState(expandAll);
-  useEffect(() => setExpanded(expandAll), [expandAll]);
+  const hidden = useFontStore((s) => tagsOf(s).isHidden(family.faces));
+  // "Show every style" leaves a hidden font rolled up. Its own button still opens it.
+  const [expanded, setExpanded] = useState(expandAll && !hidden);
+  useEffect(() => setExpanded(expandAll && !hidden), [expandAll, hidden]);
 
   const { lead, styles } = family;
-  const { fontFamily, failed } = useFontCss(lead);
+  const { fontFamily, failed } = useFontCss(hidden ? null : lead);
   const text = previewText(sampleText, family.name, uppercase);
   const ink = useInkPadding(fontFamily, text, size, 1.25);
   const several = styles.length > 1;
@@ -160,6 +179,7 @@ export const FamilyCard = memo(function FamilyCard({ family }: { family: Family 
         <FormatBadge family={family} />
         <FamilyTags family={family} />
         <SampleButton family={family} />
+        <HideButton family={family} hidden={hidden} />
         <span className="spacer" />
         <ClashIcon family={family} />
         <OnSwitch family={family}>
@@ -190,7 +210,7 @@ export const FamilyCard = memo(function FamilyCard({ family }: { family: Family 
             <StyleLine key={style.key} family={family} style={style} text={text} size={Math.min(size, 48)} />
           ))}
         </div>
-      ) : failed ? (
+      ) : hidden ? null : failed ? (
         <p className="card-preview no-preview">This file has no preview. It may be damaged.</p>
       ) : fontFamily ? (
         <p className="card-preview" style={{ ...ink, fontFamily, fontSize: size }}>

@@ -39,6 +39,8 @@ export interface FontFace {
   glyphCount: number;
   fileSize: number;
   source: "system" | "user";
+  /** Came with Windows. Other programs install fonts in the same folder. */
+  partOfWindows: boolean;
   installable: boolean;
   active: boolean;
 }

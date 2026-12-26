@@ -501,6 +501,21 @@ button.nav-hint:hover {
   font-size: var(--small);
   color: var(--quiet);
 }
+/* Part of Windows. Red, so that you see at once why there is no switch. */
+.os-mark {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  font-size: var(--small);
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  border-radius: var(--radius);
+  color: #ffffff;
+  background: var(--danger);
+}
 .clash-icon {
   flex: none;
   display: grid;
@@ -615,6 +630,15 @@ button.nav-hint:hover {
 }
 .card-head .sample-button {
   margin: -2px 0 -2px -5px;
+}
+.hide-button.is-hidden {
+  border-color: #4a4a4a;
+  color: #ffffff;
+  background: #4a4a4a;
+}
+.hide-button.is-hidden:hover {
+  color: #ffffff;
+  background: #333333;
 }
 .tag-dots {
   flex: none;
@@ -756,6 +780,12 @@ button.nav-hint:hover {
     padding: 10px 14px;
   }
   .picked-row .btn:not(.btn-icon) > svg {
+    display: none;
+  }
+}
+/* The dark button says enough. That leaves more room for the name and tags. */
+@container main (max-width: 760px) {
+  .hide-button span {
     display: none;
   }
 }
