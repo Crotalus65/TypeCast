@@ -22,6 +22,8 @@ export interface FontFace {
   previewPath: string | null;
   faceIndex: number;
   family: string;
+  /** The family's name in versions before 0.27.2, if that was another one. */
+  formerly?: string;
   style: string;
   postscriptName: string | null;
   foundry: string | null;

@@ -35,11 +35,54 @@ fn detect_format(data: &[u8], path: &Path) -> FontFormat {
     }
 }
 
-fn name_string(face: &ttf_parser::Face, id: u16) -> Option<String> {
+const FOREIGN: u8 = 3;
+fn language(name: &ttf_parser::name::Name) -> u8 {
+    use ttf_parser::PlatformId::{Unicode, Windows};
+    match (name.platform_id, name.language_id) {
+        (Windows, 0x409) => 0,
+        // English elsewhere. The low ten bits are the language.
+        (Windows, id) if id & 0x3ff == 9 => 1,
+        // These don't say. In practice they are English.
+        (Unicode, _) => 2,
+        _ => FOREIGN,
+    }
+}
+/// A name in English if there is one, and whether it is. Fonts sort their names
+/// by language number, so Catalan, German or Chinese often comes first.
+fn best_name(face: &ttf_parser::Face, id: u16) -> Option<(String, bool)> {
     face.names()
         .into_iter()
         .filter(|n| n.name_id == id)
-        .find_map(|n| n.to_string())
+        .filter_map(|n| Some((language(&n), n.to_string()?)))
+        .filter(|(_, text)| !text.trim().is_empty())
+        .min_by_key(|(rank, _)| *rank)
+        .map(|(rank, text)| (text, rank < FOREIGN))
+}
+fn name_string(face: &ttf_parser::Face, id: u16) -> Option<String> {
+    best_name(face, id).map(|(text, _)| text)
+}
+
+fn family_and_style(face: &ttf_parser::Face) -> (Option<String>, Option<String>) {
+    use ttf_parser::name_id::{
+        FAMILY, SUBFAMILY, TYPOGRAPHIC_FAMILY, TYPOGRAPHIC_SUBFAMILY,
+    };
+    let (full, plain) = (best_name(face, TYPOGRAPHIC_FAMILY), best_name(face, FAMILY));
+    // Some have the full name in Chinese only, next to a plain one in English.
+    if let (Some((_, false)), Some((_, true))) = (&full, &plain) {
+        return (plain.map(|(text, _)| text), name_string(face, SUBFAMILY));
+    }
+    (
+        full.or(plain).map(|(text, _)| text),
+        name_string(face, TYPOGRAPHIC_SUBFAMILY).or_else(|| name_string(face, SUBFAMILY)),
+    )
+}
+/// What TypeCast called the family before 0.27.2: the first name in the file.
+fn former_family(face: &ttf_parser::Face) -> Option<String> {
+    let first = |id| {
+        let mut names = face.names().into_iter().filter(|n| n.name_id == id);
+        names.find_map(|n| n.to_string())
+    };
+    first(ttf_parser::name_id::TYPOGRAPHIC_FAMILY).or_else(|| first(ttf_parser::name_id::FAMILY))
 }
 
 const SCRIPT_PROBES: &[(&str, &[u32])] = &[
@@ -154,12 +197,10 @@ fn parse_face(
 ) -> Option<FontFace> {
     let face = ttf_parser::Face::parse(data, index).ok()?;
 
-    let family = name_string(&face, ttf_parser::name_id::TYPOGRAPHIC_FAMILY)
-        .or_else(|| name_string(&face, ttf_parser::name_id::FAMILY))
-        .unwrap_or_else(|| fallback_family(path));
-    let style = name_string(&face, ttf_parser::name_id::TYPOGRAPHIC_SUBFAMILY)
-        .or_else(|| name_string(&face, ttf_parser::name_id::SUBFAMILY))
-        .unwrap_or_else(|| "Regular".to_string());
+    let (family, style) = family_and_style(&face);
+    let family = family.unwrap_or_else(|| fallback_family(path));
+    let style = style.unwrap_or_else(|| "Regular".to_string());
+    let formerly = former_family(&face).filter(|name| *name != family);
     let postscript_name = name_string(&face, ttf_parser::name_id::POST_SCRIPT_NAME);
     let foundry = name_string(&face, ttf_parser::name_id::MANUFACTURER)
         .or_else(|| name_string(&face, ttf_parser::name_id::DESIGNER));
@@ -187,6 +228,7 @@ fn parse_face(
         synced_source: None,
         face_index: index,
         family,
+        formerly,
         style,
         postscript_name,
         foundry,
@@ -284,6 +326,7 @@ pub fn parse_bytes(raw: Vec<u8>, path: &Path, source: FontSource) -> Vec<FontFac
             synced_source: None,
             face_index: 0,
             family: fallback_family(path),
+            formerly: None,
             style: "Regular".to_string(),
             postscript_name: None,
             foundry: None,
@@ -413,6 +456,83 @@ mod tests {
             format!("zfm-broken-{}", std::process::id())
         );
         assert_eq!(faces[0].format, FontFormat::Woff2);
+    }
+
+    /// The sample font with other names: platform, language, kind and text.
+    fn renamed(names: &[(u16, u16, u16, &str)]) -> Vec<u8> {
+        let font = fs::read(sample()).unwrap();
+        let be16 = |v: usize| (v as u16).to_be_bytes();
+        let be32 = |v: usize| (v as u32).to_be_bytes();
+        let (mut records, mut text) = (Vec::new(), Vec::new());
+        for &(platform, language, id, value) in names {
+            let utf16: Vec<u8> = value.encode_utf16().flat_map(u16::to_be_bytes).collect();
+            let encoding = if platform == 3 { 1 } else { 3 };
+            for v in [platform, encoding, language, id] {
+                records.extend(v.to_be_bytes());
+            }
+            records.extend(be16(utf16.len()));
+            records.extend(be16(text.len()));
+            text.extend(utf16);
+        }
+        let mut table = Vec::new();
+        for v in [0, names.len(), 6 + records.len()] {
+            table.extend(be16(v));
+        }
+        table.extend(records);
+        table.extend(text);
+        // Put the new table at the end, and point the directory at it.
+        let mut out = font.clone();
+        while out.len() % 4 != 0 {
+            out.push(0);
+        }
+        let entry = (12..).step_by(16).find(|&at| &font[at..at + 4] == b"name").unwrap();
+        let start = be32(out.len());
+        out[entry + 8..entry + 12].copy_from_slice(&start);
+        out[entry + 12..entry + 16].copy_from_slice(&be32(table.len()));
+        out.extend(table);
+        out
+    }
+
+    #[test]
+    fn names_are_english_wherever_the_font_has_them() {
+        let read = |names: &[(u16, u16, u16, &str)]| {
+            let path = Path::new("Sample.ttf");
+            let face = parse_bytes(renamed(names), path, FontSource::User).remove(0);
+            (face.family, face.style, face.formerly)
+        };
+        let is = |family: &str, style: &str, formerly: Option<&str>| {
+            (family.to_owned(), style.to_owned(), formerly.map(str::to_owned))
+        };
+        // Verdana Bold: the family is in English only, the style also in Catalan.
+        let names = [
+            (3, 0x409, 1, "Verdana"),
+            (3, 0x403, 2, "Negreta"),
+            (3, 0x407, 2, "Fett"),
+            (3, 0x409, 2, "Bold"),
+        ];
+        assert_eq!(read(&names), is("Verdana", "Bold", None));
+        let names = [
+            (3, 0x404, 1, "文泉驛正黑"),
+            (3, 0x409, 1, "WenQuanYi Zen Hei"),
+            (3, 0x409, 2, "Regular"),
+        ];
+        assert_eq!(read(&names), is("WenQuanYi Zen Hei", "Regular", Some("文泉驛正黑")));
+        // The full name in Chinese only, and a plain one in English.
+        let names = [
+            (3, 0x409, 1, "ZCOOL XiaoWei"),
+            (3, 0x409, 2, "Regular"),
+            (3, 0x804, 16, "站酷小薇体"),
+            (3, 0x804, 17, "常规"),
+        ];
+        assert_eq!(read(&names), is("ZCOOL XiaoWei", "Regular", Some("站酷小薇体")));
+        // British English before German, and no language at all before German.
+        let names = [(3, 0x407, 1, "Schrift"), (3, 0x809, 1, "Type"), (3, 0x407, 2, "Mager")];
+        assert_eq!(read(&names), is("Type", "Mager", Some("Schrift")));
+        let names = [(0, 0, 1, "Type"), (3, 0x407, 1, "Schrift")];
+        assert_eq!(read(&names), is("Type", "Regular", None));
+        // A font without an English name keeps the one it has.
+        let names = [(3, 0x411, 1, "源ノ角"), (3, 0x411, 2, "標準")];
+        assert_eq!(read(&names), is("源ノ角", "標準", None));
     }
 
     #[test]

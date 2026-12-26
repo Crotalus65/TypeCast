@@ -3,7 +3,7 @@ import { ipc, type ScanProgress, type SyncStatus } from "../lib/ipc";
 import { watchedRoots } from "../lib/folders";
 import { toast } from "../design/primitives/Toast";
 import { applyScale, readPrefs, useFontStore } from "./fontStore";
-import { convertCollections, exchangeTags, loadTags } from "./tags";
+import { convertCollections, exchangeTags, followNames, loadTags } from "./tags";
 
 let started = false;
 /** Resolves when there is something to show. Reading the fonts goes on. */
@@ -41,6 +41,7 @@ export async function start() {
     .getState()
     .rescan()
     .then(convertCollections)
+    .then(followNames)
     .then(() => exchangeTags());
   window.setInterval(() => void exchangeTags(), 30000);
   window.addEventListener("focus", () => void exchangeTags());

@@ -1,4 +1,4 @@
-TypeCast 0.27.1
+TypeCast 0.27.2
 Windows x64 portable edition
 
 TypeCast shows you all your fonts, lets you pick the right ones, and keeps
@@ -13,6 +13,10 @@ Do this on each of your PCs.
 3. Extract this ZIP into the TypeCast folder. Replace the program files and
    keep the data folder. It holds your tags, notes and settings.
 4. Start TypeCast.exe.
+
+The first start of version 0.27.2 reads all your fonts again and takes longer
+than usual. Update every PC, because a PC with an earlier version can still
+lose tag changes that it makes itself.
 
 Fonts that were on stay on. If you come from a version before 0.26, your
 collections and favorites become tags with the same names, and your old
@@ -181,6 +185,10 @@ backup adds them to what you have. It also reads files from earlier versions
 and from ZFontManager. If your fonts are on another drive letter now,
 TypeCast offers to move the folder tags along. Fonts are not in the backup.
 
+TypeCast also keeps a spare copy of your tags, notes and settings, from
+before the last change. If the file is ever damaged, for example after a
+power failure, TypeCast says so when it starts and offers the spare copy.
+
 Where did it go?
 
   Compare             Select fonts, then Sample, Show selected or Print
@@ -217,4 +225,4 @@ https://github.com/Crotalus65/TypeCast/issues, not to the original project.
 
 TypeCast is free software under the GNU General Public License, version 3.
 See LICENSE and THIRD-PARTY-NOTICES.txt. The source code comes separately, as
-TypeCast-0.27.1-Source.zip.
+TypeCast-0.27.2-Source.zip.

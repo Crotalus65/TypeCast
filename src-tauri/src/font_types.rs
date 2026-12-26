@@ -47,6 +47,9 @@ pub struct FontFace {
     pub synced_source: Option<String>,
     pub face_index: u32,
     pub family: String,
+    /// The family's name in versions before 0.27.2, if that was another one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub formerly: Option<String>,
     pub style: String,
     pub postscript_name: Option<String>,
     pub foundry: Option<String>,

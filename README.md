@@ -1,4 +1,4 @@
-# TypeCast 0.27.1
+# TypeCast 0.27.2
 
 **Website and download:** https://crotalus65.github.io/TypeCast/
 
@@ -14,7 +14,7 @@ A font manager for Windows, for people with a large font library. TypeCast does 
 
 The original runs on Linux, Windows and macOS, speaks ten languages, and does much more, such as browsing and downloading free fonts and working with Photoshop and Affinity. If you want any of that, [get ZFontManager](https://zsync.eu/zfontmanager/). TypeCast is for Windows only, in English only, and does less on purpose.
 
-TypeCast is not an official release of ZFontManager. It was last changed on December 25, 2026, and doesn't include the changes in ZFontManager 0.21.2 or later. Please report problems with TypeCast [here](https://github.com/Crotalus65/TypeCast/issues), not to the original project.
+TypeCast is not an official release of ZFontManager. It was last changed on December 26, 2026, and doesn't include the changes in ZFontManager 0.21.2 or later. Please report problems with TypeCast [here](https://github.com/Crotalus65/TypeCast/issues), not to the original project.
 
 [Crotalus65](https://github.com/Crotalus65) directs this version. The changes were written by AI assistants: Claude, ChatGPT and Kimi.
 
@@ -29,6 +29,22 @@ TypeCast is free software under the GNU General Public License, version 3, like 
 3. The program is not code-signed, so Windows may show "Windows protected your PC" the first time. Choose **More info**, then **Run anyway**. The release page lists SHA-256 checksums.
 
 TypeCast needs 64-bit Windows and the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and of up-to-date Windows 10 PCs. [README.txt](README.txt) is the manual, and says how to upgrade from an earlier version.
+
+## Changes in 0.27.2
+
+This version only fixes problems. Install it on every PC: a PC with an earlier version can still lose tag changes that it makes itself.
+
+- **Tags no longer get lost between PCs.** If two PCs changed tags before the synced folder had caught up, for example with one of them offline, the changes of one PC could disappear on both. Now both stay. If one PC removed a tag in that time, the tag can come back.
+- **A spare copy of your data.** TypeCast keeps the version from before the last change of your tags, notes and settings, and offers it if the file is damaged. Before, TypeCast didn't start.
+- **Names in English.** A font that has its names in several languages now shows the English ones, for example Verdana Bold instead of Verdana Negreta. If a family gets another name this way, its tags and its note go along. The first start reads all fonts again, so it takes longer once.
+- **Damaged copies are replaced.** A font copy that was cut short, for example by a full disk, is written again, and no longer keeps the font from working on that PC.
+- **Deleted fonts stay deleted.** If the synced folder or a font folder is a whole drive, TypeCast skips the Recycle Bin on it.
+- **Undo after Turn off** is only offered for fonts that it can bring back. For the others, TypeCast says that they are in the Recycle Bin.
+- **SmartScreen is off in TypeCast's window.** The browser engine uses it to check web addresses with Microsoft. TypeCast only shows its own pages, and is meant to stay offline.
+- **All characters.** The details list every character of a font. Until now, they stopped at 4,096.
+- **Show in File Explorer** works for files and folders with a comma in the name.
+- **A faster character filter.** It reads each font file once per session, and not again after every switch or change.
+- If your tags can't be loaded, the message stays on the screen.
 
 ## Changes in 0.27.1
 
@@ -83,7 +99,7 @@ cargo build --locked --release --manifest-path src-tauri/Cargo.toml
 
 Copy `src-tauri\target\release\typecast.exe` to a new folder as `TypeCast.exe`. Put `portable.txt` next to it, with README.txt, LICENSE and THIRD-PARTY-NOTICES.txt, and the loader DLL if your toolchain needs it. Keep the `data` folder when you upgrade an existing copy.
 
-The distributed executable was cross-compiled on Linux with Rust 1.97, the `x86_64-pc-windows-gnu` target, a standard library built from source, MinGW-w64 and the release profile (optimization level 2, symbols stripped). Tauri generated the application resources. The GNU build needs WebView2Loader.dll beside the EXE. The included x64 loader comes from webview2-com-sys 0.39.1. A native MSVC build can link its loader statically.
+The distributed executable was cross-compiled on Linux with Rust 1.100.1, the `x86_64-pc-windows-gnu` target, MinGW-w64 and the release profile (optimization level 2, symbols stripped). Tauri generated the application resources. The GNU build needs WebView2Loader.dll beside the EXE. The included x64 loader comes from webview2-com-sys 0.39.1. A native MSVC build can link its loader statically.
 
 ## Checks
 
@@ -99,7 +115,7 @@ Build the interface first.
 
 - `pnpm test` covers the logic behind switches, selections, tags, folders, text files and proof sheets.
 - `tests/sync-core` runs the reconciliation engine, the profile decoder and the tag exchange against temporary folders and a simulated registry, on Windows or Linux. Set `ZFM_TEST_FONT` to a TrueType file if Arial on Windows or DejaVu Sans on Linux is missing.
-- `tests/ui` runs the production interface in a simulated page with a stand-in for Windows: first use, a selection across folders, the sample paragraph, families and single fonts, turning off and deleting, an upgrade, changes from another PC and failures. Add part of a scenario's name to run only that one.
+- `tests/ui` runs the production interface in a simulated page with a stand-in for Windows: first use, a selection across folders, the sample paragraph, families and single fonts, turning off and deleting, tags from two PCs, new family names, the character filter, an upgrade, changes from another PC and failures. Add part of a scenario's name to run only that one.
 - The tests in `src-tauri` need Windows. They work in temporary folders, and with registry values that they remove again. Use a disposable account all the same.
 
 ## How it works
@@ -130,18 +146,18 @@ File handling is limited to local paths. Links, junctions, network drives and on
 
 ## Data and compatibility
 
-- `data\state.json` has `"schema": 26`, as in 0.26.0. Before it changes a profile from an earlier version, TypeCast copies it to `data\state.before-0.26.json`. Collections, favorites and fields that TypeCast doesn't know stay in the file. New in 0.27.0 are three settings: the sample paragraph, its size and the number of words. A text file itself is never copied.
+- `data\state.json` has `"schema": 26`, as in 0.26.0. Before it changes a profile from an earlier version, TypeCast copies it to `data\state.before-0.26.json`. Collections, favorites and fields that TypeCast doesn't know stay in the file. `data\state.previous.json` is the version from before the last change. If you go back to it, the damaged file is kept as `data\state.damaged.json`. New in 0.27.0 are three settings: the sample paragraph, its size and the number of words. A text file itself is never copied.
 - `data\scan-cache.json` can be deleted at any time.
-- `TypeCast-Tags.json` and tag exports are unchanged (version 1). Library backups are version 3. All earlier versions can be imported, also from ZFontManager and Character Witness 0.3.
+- `TypeCast-Tags.json` and tag exports are still version 1. New in 0.27.2 is `seen` in `TypeCast-Tags.json`: how many times each PC has written the file, under the PC's name. That shows whether a file includes a PC's own last change. Earlier versions ignore it. Library backups are version 3. All earlier versions can be imported, also from ZFontManager and Character Witness 0.3.
 - Tag edits are merged against the last version that both sides agreed on, so removals travel too. If the same field changed on both sides, the local edit wins. A damaged or missing shared file is left alone until someone asks for a new one in Settings.
 - Folder names and registry names from ZFontManager stay as they are, so existing fonts keep working.
 
 ## What has been checked
 
-The Windows program and its tests were cross-compiled. 65 JavaScript tests, 29 engine tests, 32 tests of the Windows code and eight simulated interface scenarios pass. The tests of the Windows code ran under Wine 9.
+The Windows program and its tests were cross-compiled. 68 JavaScript tests, 32 engine tests, 35 tests of the Windows code and twelve simulated interface scenarios pass. The tests of the Windows code ran under Wine 9.
 
-The complete interface was also run in Chrome against the real Windows code under Wine: upgrades from 0.25.3 and 0.26.0, the Sample window and its switch, two PCs with a simulated sync app between them, changes made while offline, a move to another synced folder, printing, deleting, backup and files that change on disk. In those runs, a plain folder stood in for the Recycle Bin.
+For 0.27.1, the complete interface was also run in Chrome against the real Windows code under Wine: upgrades from 0.25.3 and 0.26.0, the Sample window and its switch, two PCs with a simulated sync app between them, changes made while offline, a move to another synced folder, printing, deleting, backup and files that change on disk. In those runs, a plain folder stood in for the Recycle Bin.
 
 For the sample paragraph, the line breaks on the screen and on the page were compared for seven fonts at different sizes, and the list of missing characters was compared with the character tables of 295 fonts.
 
-Still to be checked on a real Windows PC: the window and the notification area icon in WebView2, the file picker of the Sample window, the print window and printers, the Recycle Bin, and OneDrive or kDrive with online-only files.
+Still to be checked on a real Windows PC: Show in File Explorer with a comma in the name, the browser engine without SmartScreen, the window and the notification area icon in WebView2, the file picker of the Sample window, the print window and printers, the Recycle Bin, and OneDrive or kDrive with online-only files.

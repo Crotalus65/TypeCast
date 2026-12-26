@@ -165,6 +165,7 @@ function windows(over) {
     get_collections: () => s.collections,
     get_favorites: () => s.favorites,
     get_notes: () => s.notes,
+    set_note: (a) => void (s.notes = { ...s.notes, [a.family]: a.note }),
     list_trash: () => [],
     get_preview_font: () => new ArrayBuffer(8),
     proof_data: () => new ArrayBuffer(16),
@@ -610,6 +611,29 @@ const scenarios = {
       assert.deepEqual(Object.keys(book.family).sort(), ["Cardo", "Lato", "Lora"]);
     }
     a.done();
+  },
+
+  async "families that get their English name"() {
+    const book = {
+      labels: [{ id: "t1", name: "Posters", color: "#2366BD" }, { id: "t2", name: "Body", color: "#078778" }],
+      family: { "文泉驛正黑": ["t1"], "WenQuanYi Zen Hei": ["t2"], Lora: ["t2"] },
+      file: {},
+      folder: {},
+    };
+    const named = font("D:\\Fonts\\Sans\\wqy.ttc", "WenQuanYi Zen Hei", "Regular", { formerly: "文泉驛正黑" });
+    const over = { lib: [...LIBRARY, named], notes: { "文泉驛正黑": "For Taipei" }, tags: { version: 1, book, share: null } };
+    const a = await open(over);
+    assert.deepEqual(a.s.tags.book.family["WenQuanYi Zen Hei"], ["t2", "t1"]);
+    assert.deepEqual(a.calls("set_note"), [{ family: "WenQuanYi Zen Hei", note: "For Taipei" }]);
+    assert.deepEqual(a.s.tags.book.family.Lora, ["t2"]);
+    // Only once. What you remove afterwards stays away.
+    const tags = copy(a.s.tags);
+    a.done();
+    tags.book.family["WenQuanYi Zen Hei"] = ["t2"];
+    const b = await open({ ...over, tags });
+    assert.deepEqual(b.s.tags.book.family["WenQuanYi Zen Hei"], ["t2"]);
+    assert.equal(b.calls("set_note").length, 0);
+    b.done();
   },
 
   async "characters: the filter and the list"() {

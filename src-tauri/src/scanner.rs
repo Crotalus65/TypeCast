@@ -83,7 +83,7 @@ struct Known {
 type Files = HashMap<String, Known>;
 
 // Raise this whenever parser.rs starts to describe fonts differently.
-const FORMAT: u32 = 1;
+const FORMAT: u32 = 2;
 #[derive(Serialize, Deserialize)]
 struct Saved {
     format: u32,

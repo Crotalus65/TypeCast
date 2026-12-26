@@ -1,4 +1,4 @@
-TypeCast 0.27.1 for Windows x64
+TypeCast 0.27.2 for Windows x64
 Based on ZFontManager copyright 2026 TheHolyOneZ. See LICENSE.
 
 The included Microsoft WebView2Loader.dll is the x64 SDK loader distributed with webview2-com-sys 0.39.1. Microsoft Edge WebView2 Runtime is supplied separately by the Windows environment.

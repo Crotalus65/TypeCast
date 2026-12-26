@@ -36,6 +36,8 @@ export interface Workspace {
   share: Share | null;
   /** Collections and favorites from before 0.26 have been turned into tags. */
   converted?: true;
+  /** Families that have a new name since 0.27.2, once their tags went along. */
+  renamed?: [from: string, to: string][];
 }
 export interface TagFilter {
   ids: string[];
@@ -269,7 +271,8 @@ export function decodeWorkspace(data: unknown, legacy: Assignments): Workspace {
   if (!object(data) || data.version !== 1) return invalid();
   const book = validateBook(data.book);
   const converted = data.converted === true ? { converted: true as const } : {};
-  if (data.share === null) return { version: 1, book, share: null, ...converted };
+  const renamed = Array.isArray(data.renamed) ? { renamed: data.renamed as [string, string][] } : {};
+  if (data.share === null) return { version: 1, book, share: null, ...converted, ...renamed };
   const { share } = data;
   if (!object(share) || typeof share.directory !== "string" || !share.directory) return invalid();
   const common = object(share.common)
@@ -287,7 +290,17 @@ export function decodeWorkspace(data: unknown, legacy: Assignments): Workspace {
       computer: typeof share.computer === "string" ? share.computer : "",
     },
     ...converted,
+    ...renamed,
   };
+}
+/** Give families the tags of their former names. Other PCs may still use those. */
+export function followRenames(book: Book, pairs: [from: string, to: string][]): Book {
+  const family: Assignments = Object.assign(Object.create(null), book.family);
+  for (const [from, to] of pairs) {
+    const both = unique([...ids(family, to), ...ids(family, from)]);
+    if (both.length) family[to] = both;
+  }
+  return { ...book, family };
 }
 export function exportTags(book: Book) {
   return JSON.stringify({ app: "TypeCast Tags", version: 1, book }, null, 2);

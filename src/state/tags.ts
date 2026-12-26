@@ -7,7 +7,9 @@ import {
   exportTags,
   filtering,
   folderDisplay,
+  followRenames,
   freshId,
+  ids,
   importTags,
   joinShared,
   labelNames,
@@ -97,6 +99,35 @@ export async function convertCollections() {
       toast.info("Collections and favorites are tags now", `You'll find ${what.join(" and ")} under Tags.`);
   } catch (e) {
     toast.error("Couldn't turn your collections into tags.", String(e));
+  }
+}
+
+/**
+ * Until 0.27.2, a family could have its Chinese or Catalan name although the
+ * font has an English one. Its tags and note go along to the new name, once.
+ */
+export async function followNames() {
+  const { scanned, tagReady, setNote } = useFontStore.getState();
+  if (!tagReady) return;
+  const key = (from: string, to: string) => JSON.stringify([from, to]);
+  const pairs = new Map<string, [string, string]>();
+  for (const { formerly, family } of scanned)
+    if (formerly) pairs.set(key(formerly, family), [formerly, family]);
+  if (!pairs.size) return;
+  try {
+    await inTurn(async () => {
+      const { tagWorkspace: ws, notes } = useFontStore.getState();
+      for (const pair of ws.renamed ?? []) pairs.delete(key(...pair));
+      const used = [...pairs.values()].filter(([from]) => ids(ws.book.family, from).length || notes[from]);
+      if (!used.length) return;
+      for (const [from, to] of used) {
+        const [old, now] = [notes[from], useFontStore.getState().notes[to]];
+        if (old && !now?.includes(old)) await setNote(to, [now, old].filter(Boolean).join("\n"));
+      }
+      await keep({ ...ws, book: followRenames(ws.book, used), renamed: [...(ws.renamed ?? []), ...used] });
+    });
+  } catch (e) {
+    toast.error(NOT_SAVED, String(e));
   }
 }
 
