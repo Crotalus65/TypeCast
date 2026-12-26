@@ -109,11 +109,17 @@ export async function turnOff(faces: Face[], quiet = false): Promise<boolean> {
   const restore = filesToPutBack(faces);
   const done = await change(names, () => ipc.turnOff(fonts, here));
   if (!done) return false;
-  if (!quiet)
-    toast.success(`Turned off ${named(names)}`, fonts.length ? "On all your PCs." : "On this PC.", {
-      label: "Undo",
-      run: () => void undoOff(names, restore, here),
-    });
+  if (!quiet) {
+    // Undo copies from your own files. Without one, only the Recycle Bin has it.
+    const gone = last.length ? ` ${listed(last)} can only come back from the Recycle Bin.` : "";
+    toast.success(
+      `Turned off ${named(names)}`,
+      (fonts.length ? "On all your PCs." : "On this PC.") + gone,
+      restore.length || here.length
+        ? { label: "Undo", run: () => void undoOff(names, restore, here) }
+        : undefined,
+    );
+  }
   return true;
 }
 async function undoOff(names: string[], files: FileToAdd[], here: string[]) {

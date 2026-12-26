@@ -228,6 +228,8 @@ const sameEntries = (a: SyncStatus["entries"], b: SyncStatus["entries"]) =>
 let scans = 0;
 let revision = "";
 let characterSearch = 0;
+/** For each character: which file contents have it. For this session only. */
+const characterAnswers = new Map<number, Map<string, boolean>>();
 
 export const useFontStore = create<State>((set, get) => {
   /** Combine the scan with the synced folder, and bring the selection along. */
@@ -235,20 +237,32 @@ export const useFontStore = create<State>((set, get) => {
     const fonts = resolve(scanned, syncStatus);
     set({ scanned, syncStatus, fonts, selection: refresh(get().selection, fonts) });
   }
+  // Every font file has to be read for this, so ask about each only once.
   function findCharacter() {
     const { filters, fonts } = get();
     const turn = ++characterSearch;
     const code = filters.character.codePointAt(0);
     if (code === undefined) return set({ characterPaths: null });
-    ipc
-      .fontsWithChar([...new Set(fonts.map((f) => f.previewPath ?? f.path))], code)
-      .catch((e) => {
+    const known = characterAnswers.get(code) ?? new Map<string, boolean>();
+    characterAnswers.set(code, known);
+    const pathOf = (f: FontFace) => f.previewPath ?? f.path;
+    const show = () =>
+      set({ characterPaths: new Set(fonts.filter((f) => known.get(f.contentHash)).map(pathOf)) });
+    const open = new Map(
+      fonts.filter((f) => !known.has(f.contentHash)).map((f) => [f.contentHash, pathOf(f)]),
+    );
+    if (!open.size) return show();
+    ipc.fontsWithChar([...open.values()], code).then(
+      (paths) => {
+        const found = new Set(paths);
+        for (const [contents, path] of open) known.set(contents, found.has(path));
+        if (turn === characterSearch) show();
+      },
+      (e) => {
         toast.error("Couldn't look for that character.", String(e));
-        return [];
-      })
-      .then((paths) => {
-        if (turn === characterSearch) set({ characterPaths: new Set(paths) });
-      });
+        if (turn === characterSearch) show();
+      },
+    );
   }
   return {
     phase: "starting",
@@ -402,7 +416,9 @@ export const useFontStore = create<State>((set, get) => {
     setSearch: (search) => set({ search }),
     setFilters: (change) => {
       set({ filters: { ...get().filters, ...change } });
-      if ("character" in change) findCharacter();
+      if (!("character" in change)) return;
+      set({ characterPaths: null });
+      findCharacter();
     },
     setTagFilter: (tagFilter) => {
       if (get().nav.kind === "settings") get().setNav({ kind: "library" });

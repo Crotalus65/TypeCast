@@ -29,6 +29,8 @@ import { FamilyTags } from "./Tags";
 const STRIP = "ABCDEFGHIJKLM abcdefghijklm 0123456789 ?!&";
 const SIZES = [14, 20, 28, 40, 56];
 const GLYPHS_AT_ONCE = 512;
+/** A Chinese font can have 40,000. All of them together would block the window. */
+const GLYPHS_MORE = 4096;
 
 function Part({ title, note, children }: { title: string; note?: ReactNode; children: ReactNode }) {
   return (
@@ -158,11 +160,11 @@ function Glyphs({ face, look }: { face: Face; look: CSSProperties }) {
   const size = useFontStore((s) => s.glyphSize);
   const setLook = useFontStore((s) => s.setLook);
   const [codes, setCodes] = useState<number[] | null>(null);
-  const [all, setAll] = useState(false);
+  const [shown, setShown] = useState(GLYPHS_AT_ONCE);
   useEffect(() => {
     let current = true;
     setCodes(null);
-    setAll(false);
+    setShown(GLYPHS_AT_ONCE);
     ipc
       .getCharset(face.previewPath ?? face.path, face.faceIndex)
       .catch(() => [])
@@ -185,7 +187,7 @@ function Glyphs({ face, look }: { face: Face; look: CSSProperties }) {
         onReset={() => setLook({ glyphSize: GLYPH.start })}
       />
       <div className="glyphs" style={{ ...look, "--glyph": `${size}px` } as CSSProperties}>
-        {(all ? codes : codes.slice(0, GLYPHS_AT_ONCE)).map((code) => {
+        {codes.slice(0, shown).map((code) => {
           const char = String.fromCodePoint(code);
           const name = `U+${code.toString(16).toUpperCase().padStart(4, "0")}`;
           return (
@@ -195,9 +197,11 @@ function Glyphs({ face, look }: { face: Face; look: CSSProperties }) {
           );
         })}
       </div>
-      {!all && codes.length > GLYPHS_AT_ONCE && (
-        <button className="btn" onClick={() => setAll(true)}>
-          Show all {number(codes.length)}
+      {codes.length > shown && (
+        <button className="btn" onClick={() => setShown(shown + GLYPHS_MORE)}>
+          {codes.length <= shown + GLYPHS_MORE
+            ? `Show all ${number(codes.length)}`
+            : `Show ${number(GLYPHS_MORE)} more of ${number(codes.length)}`}
         </button>
       )}
     </>

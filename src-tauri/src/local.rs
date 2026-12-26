@@ -1,6 +1,6 @@
 // Windows paths must be on a physical local volume. Check each component in
 // order so looking up the leaf cannot first walk through a junction to a share.
-use std::os::windows::ffi::OsStrExt;
+use std::os::windows::{ffi::OsStrExt, process::CommandExt};
 use std::path::{Component, Path, PathBuf, Prefix};
 use windows_sys::Win32::Foundation::INVALID_HANDLE_VALUE;
 use windows_sys::Win32::Storage::FileSystem::{
@@ -118,6 +118,16 @@ pub fn keep_here(path: &Path) -> Result<(), String> {
     }
     Ok(())
 }
+/// Explorer splits what it gets at commas, unless there are quotes around it.
+fn explorer_argument(path: &str, is_file: bool) -> String {
+    if is_file {
+        return format!("/select,\"{path}\"");
+    }
+    match path.trim_end_matches('\\') {
+        drive if drive.ends_with(':') => format!("{drive}\\"),
+        folder => format!("\"{folder}\""),
+    }
+}
 #[tauri::command]
 pub fn reveal_local(path: String) -> Result<(), String> {
     check(&path)?;
@@ -125,14 +135,11 @@ pub fn reveal_local(path: String) -> Result<(), String> {
     let dir = std::env::var_os("WINDIR").ok_or("Windows folder not found")?;
     let exe = PathBuf::from(dir).join("explorer.exe");
     check(&exe)?;
-    let mut command = std::process::Command::new(exe);
-    if p.is_file() {
-        command.arg("/select,");
-    } else if !p.is_dir() {
+    if !p.is_file() && !p.is_dir() {
         return Err("This item is unavailable.".into());
     }
-    command
-        .arg(p)
+    std::process::Command::new(exe)
+        .raw_arg(explorer_argument(&path, p.is_file()))
         .spawn()
         .map(|_| ())
         .map_err(|e| e.to_string())
@@ -140,6 +147,17 @@ pub fn reveal_local(path: String) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn explorer_gets_a_path_with_commas_in_one_piece() {
+        for (path, is_file, expected) in [
+            (r"D:\My fonts\Arial,Bold.ttf", true, r#"/select,"D:\My fonts\Arial,Bold.ttf""#),
+            (r"D:\Sans,Serif", false, r#""D:\Sans,Serif""#),
+            (r"D:\My fonts\", false, r#""D:\My fonts""#),
+            (r"D:\", false, r"D:\"),
+        ] {
+            assert_eq!(explorer_argument(path, is_file), expected);
+        }
+    }
     #[test]
     fn rejects_remote_and_ambiguous_paths_before_disk_access() {
         for p in [

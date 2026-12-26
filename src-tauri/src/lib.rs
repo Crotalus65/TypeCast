@@ -515,7 +515,6 @@ async fn get_charset(path: String, face_index: u32) -> Result<Vec<u32>, String> 
     }
     cps.sort_unstable();
     cps.dedup();
-    cps.truncate(4096);
     Ok(cps)
 }
 
@@ -720,6 +719,17 @@ fn stop_with(message: &str) {
     let owner = std::ptr::null_mut();
     unsafe { MessageBoxW(owner, text.as_ptr(), title.as_ptr(), MB_ICONERROR) };
 }
+fn agree_to(question: &str) -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        MessageBoxW, IDYES, MB_ICONWARNING, MB_YESNO,
+    };
+    let (text, title) = (registry::wide(question), registry::wide("TypeCast"));
+    let (owner, kind) = (std::ptr::null_mut(), MB_YESNO | MB_ICONWARNING);
+    unsafe { MessageBoxW(owner, text.as_ptr(), title.as_ptr(), kind) == IDYES }
+}
+const DAMAGED: &str = "TypeCast can't read the file with your tags, notes and settings. \
+    It is damaged.\n\nDo you want to go back to the version from before the last change? \
+    The damaged file stays in the same folder, as state.damaged.json.";
 
 pub fn run() {
     if let Err(e) = store::prepare_profile() {
@@ -732,7 +742,15 @@ pub fn run() {
     };
     let state = match store::load() {
         Ok(state) => state,
-        Err(e) => return stop_with(&e),
+        Err(e) => {
+            let Some(state) = store::spare().filter(|_| agree_to(DAMAGED)) else {
+                return stop_with(&e);
+            };
+            if let Err(e) = store::replace_damaged(&state) {
+                return stop_with(&e);
+            }
+            state
+        }
     };
     if let Some(dir) = store::portable_dir() {
         unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir.join("WebView2")) };

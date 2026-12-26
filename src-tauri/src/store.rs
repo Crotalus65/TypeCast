@@ -118,10 +118,20 @@ pub fn load() -> Result<AppState, String> {
     load_from(state_path())
 }
 
+/// The profile as it was before the last change to it.
+fn previous(path: &std::path::Path) -> PathBuf {
+    path.with_extension("previous.json")
+}
+
 fn load_from(path: PathBuf) -> Result<AppState, String> {
     crate::local::check(&path)?;
     let bytes = match fs::read(&path) {
         Ok(bytes) => bytes,
+        // A save was cut short between its two renames.
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound && previous(&path).is_file() => {
+            crate::local::check(previous(&path))?;
+            fs::read(previous(&path)).map_err(|e| e.to_string())?
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             return Ok(AppState {
                 schema: SCHEMA,
@@ -141,6 +151,32 @@ fn load_from(path: PathBuf) -> Result<AppState, String> {
     }
     decode(value)
 }
+/// If the profile is damaged, the version from before its last change. Any
+/// other trouble, such as a profile from a newer TypeCast, is not for this.
+pub fn spare() -> Option<AppState> {
+    spare_for(&state_path())
+}
+fn spare_for(path: &std::path::Path) -> Option<AppState> {
+    let bytes = fs::read(path).ok()?;
+    if serde_json::from_slice::<serde_json::Value>(&bytes).is_ok() {
+        return None;
+    }
+    let spare = previous(path);
+    if spare.is_file() {
+        load_from(spare).ok()
+    } else {
+        None
+    }
+}
+/// Continue with the spare. The damaged file stays, under another name.
+pub fn replace_damaged(state: &AppState) -> Result<(), String> {
+    replace_damaged_at(state, state_path())
+}
+fn replace_damaged_at(state: &AppState, path: PathBuf) -> Result<(), String> {
+    fs::rename(&path, path.with_extension("damaged.json")).map_err(|e| e.to_string())?;
+    save_to(state, path)
+}
+
 /// Save the profile exactly as it was found, once, before converting it.
 fn keep(backup: &std::path::Path, bytes: &[u8]) -> Result<(), String> {
     use std::io::Write;
@@ -199,8 +235,21 @@ fn save_to(state: &AppState, path: PathBuf) -> Result<(), String> {
     let tmp = path.with_extension("json.tmp");
     crate::local::check(&tmp)?;
     let json = serde_json::to_vec_pretty(state).map_err(|e| e.to_string())?;
-    fs::write(&tmp, json).map_err(|e| e.to_string())?;
-    fs::rename(&tmp, &path).map_err(|e| e.to_string())
+    // It has to be on the disk before it takes the place of the last one.
+    let mut out = fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    std::io::Write::write_all(&mut out, &json)
+        .and_then(|_| out.sync_all())
+        .map_err(|e| e.to_string())?;
+    drop(out);
+    let spare = previous(&path);
+    crate::local::check(&spare)?;
+    let kept = fs::rename(&path, &spare).is_ok();
+    fs::rename(&tmp, &path).map_err(|e| {
+        if kept {
+            let _ = fs::rename(&spare, &path);
+        }
+        e.to_string()
+    })
 }
 
 #[cfg(test)]
@@ -218,6 +267,49 @@ mod portable_tests {
         assert_eq!(portable_data_for(&dir), Some(dir.join("data")));
         assert!(dir.join("data").is_dir());
         assert!(!dir.join("data/.zfm-write-test").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod spare_tests {
+    use super::*;
+
+    fn noted(text: &str) -> AppState {
+        AppState {
+            schema: SCHEMA,
+            notes: HashMap::from([("Roman".into(), text.into())]),
+            ..Default::default()
+        }
+    }
+    #[test]
+    fn a_damaged_profile_can_go_back_one_change() {
+        let dir = std::env::temp_dir().join(format!("typecast-spare-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let path = dir.join("state.json");
+        save_to(&noted("one"), path.clone()).unwrap();
+        assert!(!previous(&path).exists());
+        save_to(&noted("two"), path.clone()).unwrap();
+        let note = |state: AppState| state.notes["Roman"].clone();
+        assert_eq!(note(load_from(path.clone()).unwrap()), "two");
+        assert!(spare_for(&path).is_none(), "nothing is wrong");
+        // What a power cut leaves behind: the right length, and nothing in it.
+        for damage in [vec![0u8; 400], b"{\"notes\": {\"Ro".to_vec(), vec![]] {
+            fs::write(&path, &damage).unwrap();
+            assert!(load_from(path.clone()).is_err());
+            let state = spare_for(&path).unwrap();
+            assert_eq!(note(state), "one");
+        }
+        replace_damaged_at(&spare_for(&path).unwrap(), path.clone()).unwrap();
+        assert_eq!(note(load_from(path.clone()).unwrap()), "one");
+        assert_eq!(fs::read(dir.join("state.damaged.json")).unwrap(), b"");
+        assert_eq!(note(load_from(previous(&path)).unwrap()), "one", "the spare stays good");
+        // Between the two renames of a save, only the spare is there.
+        fs::remove_file(&path).unwrap();
+        assert_eq!(note(load_from(path.clone()).unwrap()), "one");
+        // A profile from a newer version is not damage.
+        fs::write(&path, br#"{"notes":7}"#).unwrap();
+        assert!(load_from(path.clone()).is_err() && spare_for(&path).is_none());
         let _ = fs::remove_dir_all(&dir);
     }
 }

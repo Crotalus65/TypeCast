@@ -175,6 +175,20 @@ fn verified(env: &impl Environment, c: &CopyInfo) -> bool {
         && fs::read(&c.copy_path).is_ok_and(|data| digest(&data) == c.sha256)
 }
 
+/// Under another name until all of it is on the disk, so that a crash or a power
+/// cut can't leave half a font where a whole one is expected.
+fn write_whole(env: &impl Environment, path: &Path, bytes: &[u8]) -> Result<(), String> {
+    let part = path.with_extension("part");
+    env.check(&part)?;
+    let result = fs::File::create(&part)
+        .and_then(|mut out| out.write_all(bytes).and_then(|_| out.sync_all()))
+        .and_then(|_| fs::rename(&part, path));
+    if result.is_err() {
+        let _ = fs::remove_file(&part);
+    }
+    result.map_err(err)
+}
+
 fn install(
     env: &mut impl Environment,
     cache: &Path,
@@ -217,22 +231,16 @@ fn install(
         size: bytes.len() as u64,
         modified_ms,
     };
-    let new = !path.try_exists().map_err(err)?;
+    let exists = path.try_exists().map_err(err)?;
+    let good = exists && verified(env, &info);
+    if exists && !good && env.registered(&path) {
+        return Err("Local copy has been modified. It was left untouched.".into());
+    }
+    // A copy that is damaged and not in use was cut short, so write it again.
+    let new = !good;
     if new {
         fs::create_dir_all(cache).map_err(err)?;
-        let mut out = fs::OpenOptions::new()
-            .create_new(true)
-            .write(true)
-            .open(&path)
-            .map_err(err)?;
-        let res = out.write_all(&bytes).and_then(|_| out.sync_all());
-        drop(out);
-        if let Err(e) = res {
-            let _ = fs::remove_file(&path);
-            return Err(e.to_string());
-        }
-    } else if !verified(env, &info) {
-        return Err("Local copy has been modified. It was left untouched.".into());
+        write_whole(env, &path, &bytes)?;
     }
     if new || !env.registered(&path) {
         if let Err(e) = env.activate(&path, new) {
@@ -381,7 +389,9 @@ pub fn reconcile(
                     }
                 };
                 if ty.is_dir() && !ty.is_symlink() {
-                    dirs.push(p);
+                    if !crate::watched::is_recycle_bin(&item.file_name()) {
+                        dirs.push(p);
+                    }
                     continue;
                 }
                 if ty.is_symlink() {

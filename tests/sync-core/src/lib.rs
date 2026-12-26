@@ -205,6 +205,39 @@ mod tests {
         assert_eq!(f.removed, 1);
     }
     #[test]
+    fn a_copy_that_was_cut_short_is_written_again() {
+        let mut f = Fixture::create();
+        let copy = f.scan().entries[0].copy_path.clone().unwrap();
+        // The power went out while a font was being turned on: half a file, and
+        // neither Windows nor the profile knows about it.
+        for left in [vec![], font()[..5000].to_vec()] {
+            f.registered.clear();
+            f.records.files.clear();
+            fs::write(&copy, left).unwrap();
+            let s = f.scan();
+            assert_eq!(s.entries[0].kind, "active", "{:?}", s.entries[0].message);
+            assert_eq!(fs::read(&copy).unwrap(), font());
+        }
+        assert!(!copy.with_extension("part").exists());
+        // A copy that Windows uses is still left alone.
+        fs::write(&copy, b"modified").unwrap();
+        assert_eq!(f.scan().entries[0].kind, "cached");
+        assert_eq!(fs::read(&copy).unwrap(), b"modified");
+    }
+    #[test]
+    fn deleted_fonts_on_the_same_drive_stay_off() {
+        let mut f = Fixture::create();
+        let bin = f.root().join("$RECYCLE.BIN").join("S-1-5-21");
+        fs::create_dir_all(&bin).unwrap();
+        let mut other = font();
+        other.extend([0u8; 16]);
+        fs::write(bin.join("$R1.ttf"), other).unwrap();
+        f.unavailable.insert(f.root().join("$RECYCLE.BIN").join("S-1-5-18"));
+        let s = f.scan();
+        assert_eq!((s.entries.len(), s.problems.len()), (1, 0));
+        assert!(s.folders.iter().all(|d| !d.contains("RECYCLE")));
+    }
+    #[test]
     fn missing_registration_and_copy_are_repaired() {
         let mut f = Fixture::create();
         let copy = f.scan().entries[0].copy_path.clone().unwrap();

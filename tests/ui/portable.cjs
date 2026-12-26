@@ -73,6 +73,7 @@ function windows(over) {
     broken: new Set(),
     away: [],
     fail: {},
+    charset: [65, 66, 67],
     lacks: "", // characters that none of the fonts have
     calls: [],
     ...over,
@@ -167,7 +168,8 @@ function windows(over) {
     list_trash: () => [],
     get_preview_font: () => new ArrayBuffer(8),
     proof_data: () => new ArrayBuffer(16),
-    get_charset: () => [65, 66, 67],
+    get_charset: () => s.charset,
+    fonts_with_char: (a) => a.paths.filter((p) => !p.includes("Lato")),
     get_features: () => ["liga"],
     font_license: () => ({ text: null, url: null }),
     "plugin:dialog|open": () => s.picks.shift() ?? null,
@@ -517,6 +519,27 @@ const scenarios = {
     assert.match(a.question(), /^Turn off Crimson\?.*nowhere else/);
     await a.answer("Turn off");
     assert.deepEqual(a.cards(), ["Cardo", "Lato", "Lora"]);
+    // From the bar, Undo is only offered for what it can put back.
+    a.s.synced.push(["Crimson\\Crimson.ttf", gone]);
+    await a.emit("fonts:changed");
+    await a.emit("sync:status", a.status());
+    await sleep(1200);
+    await a.tick("Crimson");
+    await a.button("Turn off", ".picked");
+    await a.answer("Turn off");
+    assert.match(a.text(".toast").at(-1), /^Turned off CrimsonOn all your PCs\. Crimson can only come back from the Recycle Bin\.$/);
+    a.s.synced.push(["Crimson\\Crimson.ttf", gone]);
+    await a.emit("fonts:changed");
+    await a.emit("sync:status", a.status());
+    await sleep(1200);
+    await a.tick("Crimson");
+    await a.tick("Lora");
+    await a.button("Turn off", ".picked");
+    await a.answer("Turn off");
+    assert.match(a.text(".toast").at(-1), /Crimson can only come back from the Recycle Bin\.Undo$/);
+    await a.button("Undo", ".toaster");
+    await sleep(100);
+    assert.deepEqual(a.cards(), ["Cardo", "Lato", "Lora"]);
     // Deleting a font that is on turns it off first, and always asks.
     await a.nav("All fonts");
     await a.click(a.card("Lora"));
@@ -586,6 +609,41 @@ const scenarios = {
       assert.deepEqual(book.labels.map((l) => l.name).sort(), ["Body", "Poster"]);
       assert.deepEqual(Object.keys(book.family).sort(), ["Cardo", "Lato", "Lora"]);
     }
+    a.done();
+  },
+
+  async "characters: the filter and the list"() {
+    const a = await open({ charset: Array.from({ length: 9000 }, (_, i) => 0x4e00 + i) });
+    await a.click(a.d.querySelector("button[aria-label='Filters']"));
+    const look = (char) => a.type(".character input", char);
+    await look("ß");
+    assert.deepEqual(a.cards(), ["Arial", "Cardo", "Jost", "Lora", "Roboto"]);
+    const asked = () => a.calls("fonts_with_char").map((c) => c.paths.length);
+    assert.deepEqual(asked(), [LIBRARY.length]);
+    // A switch, a scan and the same character again: nothing is read twice.
+    await a.switch("Lora");
+    await sleep(100);
+    await look("");
+    assert.equal(a.cards().length, 6);
+    await look("ß");
+    assert.equal(a.cards().length, 5);
+    assert.deepEqual(asked(), [LIBRARY.length]);
+    // One new font: only that one is read.
+    a.s.lib = [...a.s.lib, font("D:\\Fonts\\Sans\\Karla.ttf", "Karla")];
+    await a.emit("fonts:changed");
+    await sleep(1200);
+    assert.deepEqual(asked(), [LIBRARY.length, 1]);
+    assert.deepEqual(a.cards(), ["Arial", "Cardo", "Jost", "Karla", "Lora", "Roboto"]);
+    // The details list every character, in steps.
+    await a.click(a.card("Karla"));
+    const count = () => a.all(".glyphs button").length;
+    const more = () => a.all(".detail button").find((b) => /^Show .*\d/.test(b.textContent));
+    assert.deepEqual([count(), more().textContent], [512, "Show 4,096 more of 9,000"]);
+    await a.click(more());
+    await a.click(more());
+    assert.deepEqual([count(), more().textContent], [8704, "Show all 9,000"]);
+    await a.click(more());
+    assert.deepEqual([count(), more()], [9000, undefined]);
     a.done();
   },
 

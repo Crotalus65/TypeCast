@@ -29,6 +29,11 @@ pub fn roots(dirs: &[String]) -> Vec<String> {
     out.into_iter().map(|(_, p)| p).collect()
 }
 
+/// Every drive has one, and it can hold fonts that you deleted.
+pub fn is_recycle_bin(name: &std::ffi::OsStr) -> bool {
+    name.eq_ignore_ascii_case("$RECYCLE.BIN")
+}
+
 #[derive(Default)]
 pub struct Contents {
     pub files: Vec<PathBuf>,
@@ -51,7 +56,11 @@ pub fn enumerate(
         .follow_links(false)
         .follow_root_links(false)
         .into_iter()
-        .filter_entry(|e| !e.path_is_symlink() && allowed(e.path()))
+        .filter_entry(|e| {
+            !e.path_is_symlink()
+                && (e.depth() == 0 || !is_recycle_bin(e.file_name()))
+                && allowed(e.path())
+        })
         .filter_map(Result::ok)
     {
         if item.file_type().is_dir() {
@@ -92,7 +101,7 @@ mod tests {
     fn one_pass_keeps_empty_folders_and_prunes_blocked_branches() {
         let root = std::env::temp_dir().join(format!("zfm-tree-{}", std::process::id()));
         let source = root.join("Fonts");
-        for name in ["A/Alternate", "B", "C", "Blocked/Inside"] {
+        for name in ["A/Alternate", "B", "C", "Blocked/Inside", "$RECYCLE.BIN/S-1"] {
             std::fs::create_dir_all(source.join(name)).unwrap();
         }
         for name in [
@@ -102,6 +111,7 @@ mod tests {
             "top.ttf",
             "C/readme.txt",
             "Blocked/Inside/ignore.ttf",
+            "$RECYCLE.BIN/S-1/$R1.ttf",
         ] {
             std::fs::write(source.join(name), b"test").unwrap();
         }
