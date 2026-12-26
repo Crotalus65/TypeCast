@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TypeCast: a font manager for large libraries on Windows</title>
+<meta name="description" content="TypeCast is a free font manager for Windows. Tag and sort a large font library, inspect any font closely, and keep the same fonts on across all your PCs. Based on ZFontManager by TheHolyOneZ.">
+<link rel="canonical" href="https://crotalus65.github.io/TypeCast/">
+<link rel="icon" type="image/png" href="images/favicon.png">
+<meta property="og:type" content="website">
+<meta property="og:title" content="TypeCast: a font manager for large libraries on Windows">
+<meta property="og:description" content="Tag and sort a large font library, inspect any font closely, and keep the same fonts on across all your PCs.">
+<meta property="og:url" content="https://crotalus65.github.io/TypeCast/">
+<meta property="og:image" content="https://crotalus65.github.io/TypeCast/images/icon.png">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top wrap">
+  <a class="brand" href="#top"><img src="images/icon.png" alt="" width="32" height="32">TypeCast</a>
+  <nav aria-label="Site">
+    <a href="#install">Install</a>
+    <a href="#credit">Credit</a>
+    <a href="https://github.com/Crotalus65/TypeCast/blob/main/README.txt">Manual</a>
+    <a href="https://github.com/Crotalus65/TypeCast">Source</a>
+  </nav>
+</header>
+
+<main id="top">
+  <section class="hero wrap">
+    <h1>Sort a big font library. Find the right font. Have it on every PC.</h1>
+    <p class="lead">TypeCast is a free font manager for Windows. It is a modified version of <a href="https://github.com/TheHolyOneZ/ZFontManager">ZFontManager</a> by <a href="https://github.com/TheHolyOneZ">TheHolyOneZ</a>.</p>
+    <p class="actions">
+      <a class="button" id="download" href="https://github.com/Crotalus65/TypeCast/releases/latest">Download for Windows</a>
+      <span class="meta">Version <span class="v">0.27.1</span>, <span class="mb">7</span> MB, 64-bit. No installer.</span>
+    </p>
+  </section>
+
+  <section class="specimen" aria-labelledby="try">
+    <div class="wrap">
+      <div class="try">
+        <label id="try" for="words">Type your own words</label>
+        <input id="words" type="text" value="Quartz &amp; jade, 1928" maxlength="60" autocomplete="off" spellcheck="false">
+      </div>
+      <ul id="lines">
+        <li><span class="name">Alfa Slab One</span><span class="line" style="font-family:'Alfa Slab One'">Quartz &amp; jade, 1928</span></li>
+        <li><span class="name">Libre Caslon Text Italic</span><span class="line" style="font-family:'Libre Caslon Text';font-style:italic">Quartz &amp; jade, 1928</span></li>
+        <li><span class="name">Barlow Condensed SemiBold</span><span class="line" style="font-family:'Barlow Condensed';font-weight:600">Quartz &amp; jade, 1928</span></li>
+        <li><span class="name">Fraunces SemiBold</span><span class="line" style="font-family:Fraunces;font-weight:600">Quartz &amp; jade, 1928</span></li>
+        <li><span class="name">Pinyon Script</span><span class="line" style="font-family:'Pinyon Script'">Quartz &amp; jade, 1928</span></li>
+        <li><span class="name">IBM Plex Mono</span><span class="line" style="font-family:'IBM Plex Mono'">Quartz &amp; jade, 1928</span></li>
+      </ul>
+      <p class="note">Six open-source fonts on a web page, to give you the idea. In TypeCast you do this with every font you own.</p>
+    </div>
+  </section>
+
+  <section class="wrap jobs">
+    <article>
+      <h2>Curate and categorize</h2>
+      <p>Add the folders where you keep your fonts. TypeCast lists everything in them and leaves the files where they are.</p>
+      <p>Tag a family, a single file, or a whole folder with everything you will ever put in it. Tags work together with folders, so you can look for “Headlines” in one folder only.</p>
+      <p>Select fonts in one folder, go on to the next, and the selection comes along. Then tag, turn on, print or copy them all at once.</p>
+    </article>
+    <article>
+      <h2>Inspect</h2>
+      <p>Look at a font without turning it on. See your own words at any size, every style, the axes of a variable font, OpenType features, all characters and the license.</p>
+      <p>The Sample window sets a full paragraph at true size. The arrow keys go to the next font with the same text. An empty box stands for a character that the font lacks.</p>
+      <p>Print sample pages with the same paragraph and the same line breaks, or save them as a PDF.</p>
+    </article>
+    <article>
+      <h2>Keep in sync</h2>
+      <p>Every font has one switch. On means on, on all your PCs. Off means off, everywhere.</p>
+      <p>TypeCast does this through one folder in OneDrive, kDrive or another sync app you already use. Your tags travel in the same folder.</p>
+      <p>TypeCast itself never goes online. It has no account, no updater and no web fonts.</p>
+    </article>
+  </section>
+
+  <section class="wrap cols" id="install">
+    <h2>Install</h2>
+    <div>
+      <ol>
+        <li>Download <code>TypeCast-<span class="v">0.27.1</span>-Windows-x64-portable.zip</code> and extract all of it to a folder on a local drive.</li>
+        <li>Run <code>TypeCast.exe</code> and add the folder where you keep your fonts.</li>
+        <li>Turn on a font with its switch. The first time, TypeCast asks for your synced folder. Choose the same folder once on each of your other PCs.</li>
+      </ol>
+      <p>The program is not code-signed, so Windows may show “Windows protected your PC” the first time. Choose <b>More info</b>, then <b>Run anyway</b>. The <a href="https://github.com/Crotalus65/TypeCast/releases">release page</a> has SHA-256 checksums and the source code.</p>
+      <p>TypeCast needs 64-bit Windows with the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and of up-to-date Windows 10 PCs. It reads local drives, not network drives, and is in English only.</p>
+      <p>The <a href="https://github.com/Crotalus65/TypeCast/blob/main/README.txt">manual</a> covers everything else, including how to upgrade.</p>
+    </div>
+  </section>
+
+  <section class="credit" id="credit">
+    <div class="wrap cols">
+      <h2>Built on ZFontManager</h2>
+      <div>
+        <p class="big">TypeCast began as <a href="https://github.com/TheHolyOneZ/ZFontManager">ZFontManager</a>, made by <a href="https://github.com/TheHolyOneZ">TheHolyOneZ</a> and <a href="https://github.com/TheHolyOneZ/ZFontManager/graphs/contributors">its contributors</a>. Without their work there would be no TypeCast.</p>
+        <p>The original does much more. It runs on Linux and macOS as well as Windows, speaks ten languages, finds and downloads free fonts, and works with Photoshop and Affinity. If you want any of that, <a href="https://zsync.eu/zfontmanager/">get ZFontManager</a>.</p>
+        <p>TypeCast is narrower on purpose. It keeps what one person needs to look after a large library on several Windows PCs. It is not an official release of ZFontManager, so please <a href="https://github.com/Crotalus65/TypeCast/issues">report problems with TypeCast here</a> and not to the original project.</p>
+        <p>Crotalus65 directs TypeCast. The changes were written by AI assistants: Claude, ChatGPT and Kimi.</p>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="wrap">
+  <p>TypeCast is free software under the <a href="https://github.com/Crotalus65/TypeCast/blob/main/LICENSE">GNU General Public License, version 3</a>, like ZFontManager. It comes without warranty.</p>
+  <p>ZFontManager © 2026 TheHolyOneZ. The fonts on this page are under the <a href="fonts/LICENSES.txt">SIL Open Font License</a>.</p>
+</footer>
+
+<script>
+  const words = document.getElementById("words");
+  const lines = document.querySelectorAll("#lines .line");
+  const first = words.value;
+  words.addEventListener("input", () => {
+    lines.forEach(line => { line.textContent = words.value || first; });
+  });
+
+  // Point the button at the newest ZIP. If this fails, it still leads to the release page.
+  fetch("https://api.github.com/repos/Crotalus65/TypeCast/releases/latest")
+    .then(r => r.ok ? r.json() : null)
+    .then(release => {
+      const zip = release && release.assets.find(a => /Windows-x64-portable\.zip$/.test(a.name));
+      if (!zip) return;
+      document.getElementById("download").href = zip.browser_download_url;
+      document.querySelectorAll(".v").forEach(e => { e.textContent = release.tag_name.replace(/^v/, ""); });
+      document.querySelectorAll(".mb").forEach(e => { e.textContent = Math.round(zip.size / 1048576); });
+    })
+    .catch(() => {});
+</script>
+</body>
+</html>

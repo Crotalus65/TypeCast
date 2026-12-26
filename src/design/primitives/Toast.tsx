@@ -1,127 +1,84 @@
-import { AnimatePresence, motion } from "motion/react";
 import { CheckCircle2, Info, XCircle } from "lucide-react";
 import { create } from "zustand";
-import { springBouncy } from "../springs";
-import { playError, playKind } from "../../lib/sound";
 
 type Kind = "success" | "error" | "info";
-
-interface ToastAction {
+interface Action {
   label: string;
   run: () => void;
 }
-
-interface ToastItem {
+interface Item {
   id: number;
   kind: Kind;
   title: string;
   detail?: string;
-  action?: ToastAction;
-}
-
-interface ToastStore {
-  toasts: ToastItem[];
-  push: (kind: Kind, title: string, detail?: string, sound?: string, action?: ToastAction) => void;
-  dismiss: (id: number) => void;
-  pause: (id: number) => void;
-  resume: (id: number) => void;
+  action?: Action;
 }
 
 let nextId = 1;
 const timers = new Map<number, ReturnType<typeof setTimeout>>();
+const useToasts = create<{ items: Item[] }>(() => ({ items: [] }));
 
-function arm(id: number, ms: number, dismiss: (id: number) => void) {
+function dismiss(id: number) {
+  clearTimeout(timers.get(id));
+  timers.delete(id);
+  useToasts.setState({ items: useToasts.getState().items.filter((t) => t.id !== id) });
+}
+function dismissAfter(id: number, ms: number) {
   clearTimeout(timers.get(id));
   timers.set(
     id,
-    setTimeout(() => {
-      timers.delete(id);
-      dismiss(id);
-    }, ms),
+    setTimeout(() => dismiss(id), ms),
   );
 }
-
-const useToastStore = create<ToastStore>((set, get) => ({
-  toasts: [],
-  push: (kind, title, detail, sound, action) => {
-    if (kind === "success") playKind(sound ?? "success");
-    else playError();
-    const id = nextId++;
-    set({ toasts: [...get().toasts, { id, kind, title, detail, action }] });
-
-    arm(id, kind === "error" ? 7000 : action ? 6500 : 4000, get().dismiss);
-  },
-  dismiss: (id) => {
-    clearTimeout(timers.get(id));
-    timers.delete(id);
-    set({ toasts: get().toasts.filter((t) => t.id !== id) });
-  },
-
-  pause: (id) => clearTimeout(timers.get(id)),
-  resume: (id) => arm(id, 1600, get().dismiss),
-}));
-
+function push(kind: Kind, title: string, detail?: string, action?: Action) {
+  const id = nextId++;
+  // Only problems pile up. An "Undo" is always for the latest thing you did.
+  const problems = useToasts.getState().items.filter((t) => t.kind === "error");
+  useToasts.setState({ items: [...problems.slice(-2), { id, kind, title, detail, action }] });
+  dismissAfter(id, kind === "error" ? 9000 : action ? 8000 : 4500);
+}
 export const toast = {
-  success: (title: string, detail?: string, sound?: string, action?: ToastAction) =>
-    useToastStore.getState().push("success", title, detail, sound, action),
-  error: (title: string, detail?: string) =>
-    useToastStore.getState().push("error", title, detail),
-  info: (title: string, detail?: string) =>
-    useToastStore.getState().push("info", title, detail),
+  success: (title: string, detail?: string, action?: Action) => push("success", title, detail, action),
+  info: (title: string, detail?: string, action?: Action) => push("info", title, detail, action),
+  error: (title: string, detail?: string) => push("error", title, detail),
 };
 
+const icons = { success: CheckCircle2, info: Info, error: XCircle };
 export function Toaster() {
-  const { toasts, dismiss, pause, resume } = useToastStore();
+  const items = useToasts((s) => s.items);
   return (
-    <div className="toaster">
-      <AnimatePresence>
-        {toasts.map((t) => (
-          <motion.div
-            key={t.id}
-            className={`toast glass-e3 toast-${t.kind}`}
-            role="status"
-            initial={{ opacity: 0, x: 40, y: -10, scale: 0.94 }}
-            animate={{ opacity: 1, x: 0, y: 0, scale: 1 }}
-            exit={{
-              opacity: 0,
-              x: 32,
-              scale: 0.96,
-              transition: { duration: 0.16, ease: "easeIn" },
-            }}
-            transition={springBouncy}
-            onClick={() => dismiss(t.id)}
-            onMouseEnter={() => pause(t.id)}
-            onMouseLeave={() => resume(t.id)}
-            whileHover={{ y: -1 }}
-            whileTap={{ scale: 0.97 }}
-            layout
+    <div className="toaster" aria-live="polite">
+      {items.map((item) => {
+        const Icon = icons[item.kind];
+        return (
+          <div
+            key={item.id}
+            className={`toast toast-${item.kind}`}
+            role={item.kind === "error" ? "alert" : "status"}
+            onClick={() => dismiss(item.id)}
+            onMouseEnter={() => clearTimeout(timers.get(item.id))}
+            onMouseLeave={() => dismissAfter(item.id, 2500)}
           >
-            {t.kind === "success" ? (
-              <CheckCircle2 size={16} strokeWidth={2} className="toast-icon success" />
-            ) : t.kind === "error" ? (
-              <XCircle size={16} strokeWidth={2} className="toast-icon error" />
-            ) : (
-              <Info size={16} strokeWidth={2} className="toast-icon info" />
-            )}
-            <span>
-              <span className="toast-title">{t.title}</span>
-              {t.detail && <span className="toast-detail">{t.detail}</span>}
+            <Icon size={16} className="toast-icon" />
+            <span className="toast-text">
+              <span className="toast-title">{item.title}</span>
+              {item.detail && <span className="toast-detail">{item.detail}</span>}
             </span>
-            {t.action && (
+            {item.action && (
               <button
-                className="toast-action"
+                className="btn"
                 onClick={(e) => {
                   e.stopPropagation();
-                  dismiss(t.id);
-                  t.action?.run();
+                  dismiss(item.id);
+                  item.action?.run();
                 }}
               >
-                {t.action.label}
+                {item.action.label}
               </button>
             )}
-          </motion.div>
-        ))}
-      </AnimatePresence>
+          </div>
+        );
+      })}
     </div>
   );
 }

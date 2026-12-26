@@ -1,0 +1,220 @@
+TypeCast 0.27.1
+Windows x64 portable edition
+
+TypeCast shows you all your fonts, lets you pick the right ones, and keeps
+the same set turned on across your PCs.
+
+Upgrading from an earlier version
+
+Do this on each of your PCs.
+
+1. Quit TypeCast: right-click its icon next to the clock and choose Quit.
+2. Copy the whole TypeCast folder to a safe place.
+3. Extract this ZIP into the TypeCast folder. Replace the program files and
+   keep the data folder. It holds your tags, notes and settings.
+4. Start TypeCast.exe.
+
+Fonts that were on stay on. If you come from a version before 0.26, your
+collections and favorites become tags with the same names, and your old
+profile is kept as data\state.before-0.26.json. To go back to the earlier
+version, quit TypeCast and put the copied folder back.
+
+If you come from ZFontManager, turn off Start with system in the old program
+first, and update any shortcuts to ZFontManager.exe.
+
+Starting on a new PC
+
+1. Extract the whole ZIP to a folder on a local drive that you can write to.
+   Keep TypeCast.exe, WebView2Loader.dll and portable.txt together.
+2. Start TypeCast.exe and add the folder where you keep your fonts.
+   TypeCast lists every font in it and in its subfolders. It never moves,
+   renames or changes your files, and deletes one only when you say so.
+3. Turn on a font with its switch. The first time, TypeCast asks for your
+   synced folder. Read "The same fonts on all your PCs" below.
+
+TypeCast uses the Microsoft Edge WebView2 Runtime, which is part of
+Windows 11 and of up-to-date Windows 10 PCs.
+
+On and off
+
+Every font has one switch. On means on, on all your PCs. TypeCast copies the
+font file into your synced folder, and every PC that uses that folder turns
+it on. Off moves that copy to the Recycle Bin. Your own file stays where it
+is. If the copy is the only one this PC knows of, TypeCast asks first.
+
+- On, in the sidebar, lists every font that is on. It also shows files in
+  the synced folder that need a look, and why.
+- Fonts that an earlier version turned on for one PC are marked "This PC
+  only". Use the switch, or the button at the top of On, to turn them on for
+  all your PCs.
+- Fonts that belong to Windows show a lock. TypeCast leaves them alone.
+- If your folders hold two different files of the same font, open the font
+  and choose Use this one. If they hold the separate styles and a variable
+  font, the switch uses the separate styles. The variable font has its own
+  switch in the list of styles.
+
+Selecting fonts
+
+Clicking a font shows its details. It never selects it. The checkbox selects
+it, and so does Ctrl+click. Shift+click selects a range, and Ctrl+A
+everything in the list.
+
+There is one selection, and it goes with you from folder to folder. The bar
+at the bottom has the same buttons everywhere: Turn on, Turn off, Tag,
+Sample, Print, and More for copying files, saving a list and deleting.
+
+If some of the selected fonts are not in the list in front of you, the bar
+turns yellow and says which ones and where they are. Turn on, Tag and the
+other buttons then ask before they do anything:
+
+  All 5            includes the fonts you can't see
+  Only the 3 here  leaves them alone
+
+Show selected lists everything you have selected, so you can compare those
+fonts and nothing else. Back returns to where you were. The selection ends
+when you have turned fonts on or off, tagged, copied or deleted them. It
+stays after Sample and Print.
+
+The switch, + Tag, Sample and the menu on a font that isn't selected are
+about that font alone.
+
+Looking at a font
+
+Type your own text in the box at the top. Ctrl+wheel changes its size. Empty
+the box to see each font in its own name. The details show every style, five
+sizes, the axes of a variable font, OpenType features, all characters, the
+license, your notes and the files. The arrow keys move to the next font.
+
+A button such as 8 styles, next to the switch, marks a family. The switch
+turns on all eight. Click the button to see each style, with a switch of its
+own. A single font has no such button. In the compact list, a family has the
+number of its styles in bold.
+
+Seeing a whole paragraph
+
+Click Sample on a font. A window shows a paragraph in that font, whether the
+font is on or not.
+
+- Type or paste your own text right on the page. Or click Load text file and
+  say how many words to take from the start of it. TypeCast reads plain text
+  (.txt), not Word documents. In Word, choose Save As, Plain Text.
+- Choose the point size at the top left, or hold Ctrl and turn the wheel.
+  12 pt is as large as in Word at 100%. The lines are as long as on a letter
+  page with one-inch margins.
+- The arrow keys, or the buttons at the top, go to the next font in the list.
+  The text, the size and the style stay the same.
+- The checkbox, or the space bar, selects the font in front of you. The
+  switch turns it on.
+- An empty box stands for a character that the font lacks. The line at the
+  bottom lists them.
+
+To choose between a few fonts, select them and click Sample in the bar. The
+arrow keys then go through those fonts and no others.
+
+TypeCast remembers your paragraph on this PC until you choose another one.
+Standard text brings back the one that TypeCast came with.
+
+Tags
+
+Click + Tag on a font, or Tag in the bar for all selected fonts. Type a name
+and press Enter. A tag can be on
+
+- a family: every style, wherever its files are,
+- one file: it follows the file when you move or rename it,
+- a folder: every font in it, now and later. Point at a folder in the
+  sidebar and click the tag.
+
+Click a tag in the sidebar to see its fonts. Tags work together with
+folders: with a folder open, you see the fonts in that folder that have the
+tag. The pencil renames, recolors or deletes a tag.
+
+Printing sample pages
+
+Select fonts and choose Print, or press Ctrl+P. With nothing selected, you
+get the list in front of you. Choose one page per family, one per style, or
+only the styles you pick. Pages are US Letter. A variable font is shown at
+its regular weight.
+
+The paragraph on the page is the one from the Sample window, at the same
+size and with the same line breaks. You can change it in either place. If it
+is too long for the page, TypeCast prints as much as fits.
+
+If a page needs attention, for example because a font lacks a character,
+TypeCast says so before it opens the print window. For a PDF, choose
+Microsoft Print to PDF as the printer. Each page shows the path of the font
+file, so look the pages over before you share them.
+
+The same fonts on all your PCs
+
+1. In OneDrive, kDrive or another sync app, make one folder just for the
+   fonts that are on, for example OneDrive\Fonts on. Do not use the folder
+   with your whole library, because everything in the synced folder is on.
+2. Choose that folder in TypeCast: Settings, Synced folder.
+3. On your other PCs, choose the same folder once. Its path may differ.
+
+The sync app moves the files between your PCs. TypeCast asks Windows to keep
+the folder on each PC ("Always keep on this device"), so new fonts arrive by
+themselves. If your sync app doesn't support that, make the folder available
+offline there.
+
+A PC picks up changes while TypeCast runs. That is why TypeCast starts with
+Windows once you have chosen a synced folder. It waits next to the clock,
+also after you close its window. You can turn this off in Settings.
+
+Your tags travel in the same folder, in the file TypeCast-Tags.json. Tags on
+folders outside the synced folder stay on the PC where you set them.
+
+To move to another sync app, choose Change in Settings and pick a folder
+there. TypeCast offers to copy your fonts over. Then choose the new folder
+on your other PCs.
+
+Deleting
+
+Delete always asks first and lists the files. They go to the Windows Recycle
+Bin. Fonts that an earlier version kept in its own Trash are listed in
+Settings, where you can put them back.
+
+Backup
+
+Settings, Save backup writes your tags and notes to one file. Add from
+backup adds them to what you have. It also reads files from earlier versions
+and from ZFontManager. If your fonts are on another drive letter now,
+TypeCast offers to move the folder tags along. Fonts are not in the backup.
+
+Where did it go?
+
+  Compare             Select fonts, then Sample, Show selected or Print
+  Activate            The switch, now for all PCs
+  Activate for now    Turn it on, and off again later
+  Synced folder page  On, in the sidebar
+  Collections         Tags
+  Favorites           The tag Favorites
+  Trash               The Windows Recycle Bin
+  Library folder      Any folder you add
+
+Cards, covers, the waterfall view, specimen images, sounds, themes, the tour
+and the nine other languages are gone.
+
+Good to know
+
+- TypeCast doesn't go online. It has no updater, no web fonts and no
+  accounts. Your sync app and Windows do their own work.
+- Programs that are open may need a restart to see a font you just turned on.
+- Fonts are turned on for your Windows account only. Windows gets its own
+  copies in %LOCALAPPDATA%\Microsoft\Windows\Fonts\ZFM-Local.
+- TypeCast reads local drives only, not network drives. Fonts that your sync
+  app keeps online only can't be shown. TypeCast tells you how many there
+  are, and has them downloaded if you want.
+- To remove TypeCast from a PC, choose Settings, Stop. That turns the synced
+  fonts off there, and TypeCast no longer starts with Windows. Then quit
+  TypeCast and delete its folder.
+
+TypeCast is a modified Windows edition of ZFontManager by TheHolyOneZ
+(https://github.com/TheHolyOneZ/ZFontManager). It is not an official
+release. Crotalus65 directs this version. The changes were written by AI
+assistants: Claude, ChatGPT and Kimi. Report problems with TypeCast at
+https://github.com/Crotalus65/TypeCast/issues, not to the original project.
+
+TypeCast is free software under the GNU General Public License, version 3.
+See LICENSE and THIRD-PARTY-NOTICES.txt. The source code comes separately, as
+TypeCast-0.27.1-Source.zip.

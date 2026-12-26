@@ -1,94 +1,122 @@
 mod activation;
-mod adobe;
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-mod aliases;
-mod affinity;
-mod covers;
+mod bin;
 mod diag;
-mod editors;
 mod export;
 mod font_types;
-#[cfg(any(target_os = "linux", target_os = "windows"))]
-mod fontconf;
-mod installer;
-mod net;
-mod online;
+mod local;
 mod parser;
+mod proof;
 mod registry;
 mod repair;
 mod scanner;
-mod sound;
+mod startup;
 mod store;
-#[cfg(feature = "studio-bridge")]
-mod studio_bridge;
-mod variable_cover;
+mod sync_core;
+mod synced;
+mod synced_files;
+mod tag_io;
+mod watched;
 mod watcher;
 
 use font_types::{FontFace, FontSource, TrashEntry};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use store::Store;
-use tauri::{Manager, State};
+use tauri::{Emitter, Manager, State};
+
+#[derive(serde::Serialize)]
+struct Scan {
+    revision: String,
+    /// Left out if nothing changed, because a large library takes a while to
+    /// hand over and to lay out again.
+    found: Option<scanner::ScanResult>,
+}
 
 #[tauri::command]
-async fn scan_fonts(app: tauri::AppHandle) -> Result<Vec<FontFace>, String> {
-    let (extra, library_dir, linked) = {
+async fn scan_fonts(app: tauri::AppHandle, deep: bool, known: String) -> Result<Scan, String> {
+    let (extra, linked) = {
         let store: State<Store> = app.state();
         let state = store.0.lock().map_err(|e| e.to_string())?;
-        (
-            state.scan_dirs(),
-            state.active_library_dir().map(|s| s.to_owned()),
-            state.linked.clone(),
-        )
+        let extra: Vec<_> = state
+            .extra_dirs
+            .iter()
+            .filter(|p| !synced::is_source(&state, p))
+            .cloned()
+            .collect();
+        (extra, state.linked.clone())
     };
-    let managed = scanner::effective_managed_dir(library_dir.as_deref());
-    let turn = scanner::next_turn();
-    let faces = tauri::async_runtime::spawn_blocking({
+    let scanner::ScanResult {
+        fonts,
+        folders,
+        away,
+    } = tauri::async_runtime::spawn_blocking({
         let app = app.clone();
         move || {
-            scanner::scan_all(&app, &extra, &managed, turn)
-                .map(|faces| scanner::merge_linked(faces, &linked))
+            let cache: State<scanner::Cache> = app.state();
+            // A quick rescan is over before a progress message would help.
+            let last = std::sync::Mutex::new(std::time::Instant::now());
+            scanner::scan(&extra, &linked, &cache, deep, &|done, total| {
+                let mut last = last.lock().unwrap_or_else(|e| e.into_inner());
+                if last.elapsed().as_millis() >= 120 {
+                    *last = std::time::Instant::now();
+                    let _ = app.emit("scan:progress", scanner::ScanProgress { done, total });
+                }
+            })
         }
     })
     .await
-    .map_err(|e| e.to_string())?
-    .ok_or("a newer scan took over")?;
+    .map_err(|e| e.to_string())?;
 
-    diag::index_library(&faces);
+    diag::index_library(&fonts);
     let probe = activation::probe();
     let store: State<Store> = app.state();
-    let mut state = store.0.lock().map_err(|e| e.to_string())?;
-    let before = state.linked.len();
-    state.linked.retain(|p| std::path::Path::new(p).is_file());
-    if state.linked.len() != before {
-        let _ = store::save(&state);
-    }
-    let mut faces: Vec<FontFace> = faces
+    let state = store.0.lock().map_err(|e| e.to_string())?;
+    let copies = synced::sources(&state);
+    let mut faces: Vec<FontFace> = fonts
         .into_iter()
-        .map(|mut f| {
-            f.active = activation::is_active(&probe, &state, &f);
-            f
+        .filter(|f| !synced::is_source(&state, &f.path))
+        .filter_map(|mut f| {
+            f.synced_source = copies.get(&registry::normalize(&f.path)).cloned();
+            f.active = activation::is_active(&probe, &f);
+            // TypeCast's own copies count only for fonts in the synced folder.
+            (f.synced_source.is_some() || !synced::is_internal(&f.path)).then_some(f)
         })
         .collect();
+    // A working copy is listed only if you have no file of your own for it.
+    let mine: HashSet<(String, u32)> = faces
+        .iter()
+        .filter(|f| f.synced_source.is_none() && f.source == FontSource::User)
+        .map(|f| (f.content_hash.clone(), f.face_index))
+        .collect();
+    faces.retain(|f| {
+        f.synced_source.is_none() || !mine.contains(&(f.content_hash.clone(), f.face_index))
+    });
 
+    // Very old versions moved a font aside to switch it off.
     for (orig, parked) in &state.parked {
         for mut f in parser::parse_font_file(std::path::Path::new(parked), FontSource::User) {
             f.id = format!("{}#{}", orig, f.face_index);
             f.path = orig.clone();
             f.preview_path = Some(parked.clone());
             f.installable = true;
-            f.deactivatable = true;
             f.active = false;
             faces.push(f);
         }
     }
-    Ok(faces)
+    let found = scanner::ScanResult {
+        fonts: faces,
+        folders,
+        away,
+    };
+    let revision = found.revision();
+    Ok(Scan {
+        found: (revision != known).then_some(found),
+        revision,
+    })
 }
 
 #[tauri::command]
-fn set_font_active(store: State<Store>, path: String, active: bool) -> Result<(), String> {
-    let mut state = store.0.lock().map_err(|e| e.to_string())?;
-    activation::sync(&mut state, &path, active)?;
-    store::save(&state)
+async fn font_license(path: String, face_index: u32) -> Result<parser::License, String> {
+    parser::license(std::path::Path::new(&path), face_index)
 }
 
 #[tauri::command]
@@ -101,233 +129,97 @@ fn set_fonts_active(store: State<Store>, paths: Vec<String>, active: bool) -> Re
     activation::batch_error(&batch.failed, paths.len())
 }
 
-#[tauri::command]
-async fn install_fonts(
-    app: tauri::AppHandle,
-    store: State<'_, Store>,
-    paths: Vec<String>,
-    existing: Vec<String>,
-    mode: String,
-) -> Result<installer::InstallResult, String> {
-    let mode = installer::InstallMode::parse(&mode)?;
-    let (library_dir, keep_static) = {
-        let state = store.0.lock().map_err(|e| e.to_string())?;
-        (state.active_library_dir().map(|s| s.to_owned()), state.keep_static_styles)
-    };
-    let library = scanner::effective_managed_dir(library_dir.as_deref());
-    let known: std::collections::HashSet<String> = existing.into_iter().collect();
-    let scope_app = app.clone();
-    let mut result = tauri::async_runtime::spawn_blocking(move || {
-        installer::install(&app, paths, &known, mode, &library, keep_static)
-    })
-    .await
-    .map_err(|e| e.to_string())?;
-    let mut auto = false;
-    if let Ok(mut state) = store.0.lock() {
-        for path in &result.linked {
-            state.linked.insert(path.clone());
-        }
-        auto = state.auto_activate_imports && result.installed.len() < 64;
-        for face in &result.installed {
-            let _ = activation::sync(&mut state, &face.path, auto);
-        }
-        let _ = store::save(&state);
+#[derive(serde::Serialize)]
+struct Removed {
+    path: String,
+    error: Option<String>,
+}
+
+fn delete_one(store: &Store, path: &str) -> Result<(), String> {
+    let file = std::path::Path::new(path);
+    let mut state = store.0.lock().map_err(|e| e.to_string())?;
+    local::check(file)?;
+    synced::guard(&state, path)?;
+    if !parser::is_font_file(file) {
+        return Err("This is not a font file.".into());
     }
-    for face in &result.installed {
-        let p = std::path::Path::new(&face.path);
-        if let Some(parent) = p.parent() {
-            allow_dir(&scope_app, parent);
+    if registry::is_machine_registered(path) || registry::in_system_folder(path) {
+        return Err("Fonts that belong to Windows stay where they are.".into());
+    }
+    // Windows keeps a font file open while it is on.
+    let was_on = !registry::user_entries_for(path).is_empty();
+    if was_on {
+        activation::sync(&mut state, path, false)?;
+    }
+    if let Err(e) = bin::recycle(file) {
+        if was_on {
+            let _ = activation::sync(&mut state, path, true);
         }
+        return Err(e);
     }
-    for face in &mut result.installed {
-        face.active = auto;
-    }
-    Ok(result)
+    state.deactivated.remove(path);
+    state.registry_backup.retain(|_, v| v != path);
+    state.linked.remove(path);
+    store::save(&state)
 }
 
 #[tauri::command]
-fn uninstall_font(store: State<Store>, path: String, family: String) -> Result<TrashEntry, String> {
-    {
-        let mut state = store.0.lock().map_err(|e| e.to_string())?;
-        if state.deactivated.contains(&path) {
-            activation::sync(&mut state, &path, true)?;
-            store::save(&state)?;
-        }
-        if state.linked.contains(&path) {
-            activation::drop_linked_alias(&state, &path);
-            let entry = installer::unlink(&path, &family)?;
-            state.linked.remove(&path);
-            store::save(&state)?;
-            return Ok(entry);
-        }
-        activation::release(&state, &path);
+async fn delete_fonts(app: tauri::AppHandle, paths: Vec<String>) -> Result<Vec<Removed>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _batch = registry::batch();
+        let store = app.state::<Store>();
+        paths
+            .into_iter()
+            .map(|path| Removed {
+                error: delete_one(&store, &path).err(),
+                path,
+            })
+            .collect()
+    })
+    .await
+    .map_err(|e| e.to_string())
+}
+
+/// Stop listing single files that an earlier version added. The files stay.
+#[tauri::command]
+fn forget_fonts(store: State<Store>, paths: Vec<String>) -> Result<(), String> {
+    synced::release(&store, &paths)?;
+    let mut state = store.0.lock().map_err(|e| e.to_string())?;
+    for path in &paths {
+        state.linked.remove(path);
     }
-    installer::uninstall(&path, &family)
+    store::save(&state)
+}
+
+#[tauri::command]
+fn linked_fonts(store: State<Store>) -> Result<Vec<String>, String> {
+    let state = store.0.lock().map_err(|e| e.to_string())?;
+    Ok(state.linked.iter().cloned().collect())
 }
 
 #[tauri::command]
 fn list_trash() -> Vec<TrashEntry> {
-    installer::list_trash()
-}
-
-#[tauri::command]
-async fn affinity_connection() -> Result<affinity::AffinityConnection, String> {
-    Ok(affinity::connection().await)
-}
-
-#[tauri::command]
-fn affinity_link() -> Option<affinity::AffinityConnection> {
-    affinity::last_link()
-}
-
-#[tauri::command]
-fn affinity_session_activate(
-    store: State<Store>,
-    paths: Vec<String>,
-) -> Result<Vec<String>, String> {
-    let mut state = store.0.lock().map_err(|e| e.to_string())?;
-    let total = paths.len();
-    let mut failed = Vec::new();
-    let mut activated = Vec::with_capacity(total);
-    for path in paths {
-        match activation::sync(&mut state, &path, true) {
-            Ok(()) => activated.push(path),
-            Err(e) => failed.push(e),
-        }
-    }
-    store::save(&state)?;
-    diag::batch(true, total, failed.len());
-    affinity::note_activated(activated.clone());
-    activation::batch_error(&failed, total).map(|()| activated)
-}
-
-#[tauri::command]
-async fn online_catalogue(store: State<'_, Store>, force: bool) -> Result<online::CatalogueResponse, String> {
-    let client = {
-        let state = store.0.lock().map_err(|e| e.to_string())?;
-        net::client(&state)?
-    };
-    online::fontsource::catalogue(&client, force).await
-}
-
-#[tauri::command]
-async fn online_family(store: State<'_, Store>, id: String) -> Result<online::FamilyDetail, String> {
-    let client = {
-        let state = store.0.lock().map_err(|e| e.to_string())?;
-        net::client(&state)?
-    };
-    online::github::detail(&client, &id).await
-}
-
-#[tauri::command]
-async fn online_download(
-    app: tauri::AppHandle,
-    store: State<'_, Store>,
-    id: String,
-) -> Result<online::DownloadResult, String> {
-    let client = {
-        let state = store.0.lock().map_err(|e| e.to_string())?;
-        net::client(&state)?
-    };
-    online::github::download(&app, &client, &id).await
-}
-
-#[tauri::command]
-async fn online_preview(app: tauri::AppHandle, store: State<'_, Store>, id: String) -> Result<String, String> {
-    let client = {
-        let state = store.0.lock().map_err(|e| e.to_string())?;
-        net::client(&state)?
-    };
-    let path = online::github::preview(&client, &id).await?;
-    if let Some(parent) = std::path::Path::new(&path).parent() {
-        allow_dir(&app, parent);
-    }
-    Ok(path)
-}
-
-#[tauri::command]
-async fn online_card_preview(store: State<'_, Store>, id: String) -> Result<tauri::ipc::Response, String> {
-    let client = {
-        let state = store.0.lock().map_err(|e| e.to_string())?;
-        net::client(&state)?
-    };
-    online::fontsource::card_preview(&client, &id).await.map(tauri::ipc::Response::new)
-}
-
-#[tauri::command]
-fn online_clear_staging(id: String) {
-    online::github::clear_staging(&id);
-}
-
-#[tauri::command]
-async fn nerd_catalogue(store: State<'_, Store>, force: bool) -> Result<online::nerd::NerdCatalogueResponse, String> {
-    let client = {
-        let state = store.0.lock().map_err(|e| e.to_string())?;
-        net::client(&state)?
-    };
-    online::nerd::catalogue(&client, force).await
-}
-
-#[tauri::command]
-async fn nerd_preview(app: tauri::AppHandle, store: State<'_, Store>, id: String) -> Result<String, String> {
-    let client = {
-        let state = store.0.lock().map_err(|e| e.to_string())?;
-        net::client(&state)?
-    };
-    let path = online::nerd::preview(&client, &id).await?;
-    if let Some(parent) = std::path::Path::new(&path).parent() {
-        allow_dir(&app, parent);
-    }
-    Ok(path)
-}
-
-#[tauri::command]
-async fn nerd_download(
-    app: tauri::AppHandle,
-    store: State<'_, Store>,
-    id: String,
-    variants: Vec<String>,
-) -> Result<online::DownloadResult, String> {
-    let client = {
-        let state = store.0.lock().map_err(|e| e.to_string())?;
-        net::client(&state)?
-    };
-    let report = move |p: online::DownloadProgress| {
-        let _ = tauri::Emitter::emit(&app, "online:progress", p);
-    };
-    online::nerd::download(&report, &client, &id, &variants).await
-}
-
-#[tauri::command]
-fn nerd_clear_staging(id: String) {
-    online::nerd::clear_staging(&id);
-}
-
-#[tauri::command]
-fn online_hosts() -> Vec<String> {
-    net::ALLOWED_HOSTS.iter().map(|h| h.to_string()).collect()
+    bin::list()
 }
 
 #[tauri::command]
 fn restore_from_trash(store: State<Store>, entry_id: String) -> Result<(), String> {
-    match installer::restore(&entry_id)? {
-        installer::RestoreOutcome::Moved => Ok(()),
-        installer::RestoreOutcome::Relinked(path) => {
-            let mut state = store.0.lock().map_err(|e| e.to_string())?;
-            state.linked.insert(path);
-            store::save(&state)
-        }
+    let mut state = store.0.lock().map_err(|e| e.to_string())?;
+    if let Some(entry) = bin::list().into_iter().find(|t| t.id == entry_id) {
+        synced::guard(&state, &entry.original_path)?;
     }
+    if let Some(path) = bin::restore(&store::trash_dir(), &entry_id)? {
+        state.linked.insert(path);
+        store::save(&state)?;
+    }
+    Ok(())
 }
 
 #[tauri::command]
-fn delete_trash_entry(entry_id: String) -> Result<(), String> {
-    installer::delete_trash_entry(&entry_id)
-}
-
-#[tauri::command]
-fn empty_trash() -> Result<(), String> {
-    installer::empty_trash()
+async fn empty_trash() -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(|| bin::empty(&store::trash_dir(), &mut bin::recycle))
+        .await
+        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -337,53 +229,60 @@ fn get_tags(store: State<Store>) -> Result<HashMap<String, Vec<String>>, String>
 }
 
 #[tauri::command]
-fn set_tags(store: State<Store>, family: String, tags: Vec<String>) -> Result<(), String> {
-    let mut state = store.0.lock().map_err(|e| e.to_string())?;
-    if tags.is_empty() {
-        state.tags.remove(&family);
-    } else {
-        state.tags.insert(family, tags);
+fn get_tag_workspace(store: State<Store>) -> Result<Option<serde_json::Value>, String> {
+    Ok(store
+        .0
+        .lock()
+        .map_err(|e| e.to_string())?
+        .tag_workspace
+        .clone())
+}
+
+// Save the complete edit in one atomic profile write. Keep family names in
+// the legacy field for older exports and restore memory on a failed write.
+#[tauri::command]
+fn save_tag_workspace(
+    store: State<Store>,
+    workspace: serde_json::Value,
+    tags: HashMap<String, Vec<String>>,
+) -> Result<(), String> {
+    if !workspace["book"]["labels"].is_array() || workspace["version"] != 1 {
+        return Err("Invalid TypeCast tag data.".into());
     }
-    store::save(&state)
+    let mut state = store.0.lock().map_err(|e| e.to_string())?;
+    let previous = state.tag_workspace.replace(workspace);
+    let legacy = std::mem::replace(&mut state.tags, tags);
+    if let Err(e) = store::save(&state) {
+        state.tags = legacy;
+        state.tag_workspace = previous;
+        return Err(e);
+    }
+    Ok(())
+}
+
+#[tauri::command]
+async fn tag_exchange(
+    app: tauri::AppHandle,
+    directory: String,
+    expected: Option<String>,
+    payload: Option<String>,
+) -> Result<tag_io::Snapshot, String> {
+    {
+        let store: State<Store> = app.state();
+        let state = store.0.lock().map_err(|e| e.to_string())?;
+        synced::guard_tags(&state, &directory)?;
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        tag_io::exchange(std::path::Path::new(&directory), expected, payload)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
 fn get_collections(store: State<Store>) -> Result<HashMap<String, Vec<String>>, String> {
     let state = store.0.lock().map_err(|e| e.to_string())?;
     Ok(state.collections.clone())
-}
-
-#[tauri::command]
-fn set_collection(store: State<Store>, name: String, families: Vec<String>) -> Result<(), String> {
-    let mut state = store.0.lock().map_err(|e| e.to_string())?;
-    state.collections.insert(name, families);
-    store::save(&state)
-}
-
-#[tauri::command]
-fn delete_collection(store: State<Store>, name: String) -> Result<(), String> {
-    let mut state = store.0.lock().map_err(|e| e.to_string())?;
-    state.collections.remove(&name);
-    store::save(&state)
-}
-
-#[tauri::command]
-fn rename_collection(store: State<Store>, from: String, to: String) -> Result<(), String> {
-    let mut state = store.0.lock().map_err(|e| e.to_string())?;
-    if state.collections.contains_key(&to) {
-        return Err(format!("a collection named \"{to}\" already exists"));
-    }
-    let families = state
-        .collections
-        .remove(&from)
-        .ok_or_else(|| format!("collection \"{from}\" not found"))?;
-    state.collections.insert(to, families);
-    store::save(&state)
-}
-
-#[tauri::command]
-fn play_sound(kind: String, level: String) {
-    sound::play(&kind, &level);
 }
 
 #[tauri::command]
@@ -404,42 +303,9 @@ fn set_note(store: State<Store>, family: String, note: String) -> Result<(), Str
 }
 
 #[tauri::command]
-fn get_covers(store: State<Store>) -> Result<HashMap<String, String>, String> {
-    let state = store.0.lock().map_err(|e| e.to_string())?;
-    Ok(covers::all(&state))
-}
-
-#[tauri::command]
-fn set_cover(app: tauri::AppHandle, store: State<Store>, family: String, source: String) -> Result<String, String> {
-    let mut state = store.0.lock().map_err(|e| e.to_string())?;
-    let path = covers::set(&mut state, &family, std::path::Path::new(&source))?;
-    store::save(&state)?;
-    allow_dir(&app, &store::covers_dir());
-    Ok(path)
-}
-
-#[tauri::command]
-fn remove_cover(store: State<Store>, family: String) -> Result<(), String> {
-    let mut state = store.0.lock().map_err(|e| e.to_string())?;
-    covers::remove(&mut state, &family);
-    store::save(&state)
-}
-
-#[tauri::command]
 fn get_favorites(store: State<Store>) -> Result<Vec<String>, String> {
     let state = store.0.lock().map_err(|e| e.to_string())?;
     Ok(state.favorites.iter().cloned().collect())
-}
-
-#[tauri::command]
-fn set_favorite(store: State<Store>, family: String, favorite: bool) -> Result<(), String> {
-    let mut state = store.0.lock().map_err(|e| e.to_string())?;
-    if favorite {
-        state.favorites.insert(family);
-    } else {
-        state.favorites.remove(&family);
-    }
-    store::save(&state)
 }
 
 const DESIGN_W: f64 = 1280.0;
@@ -498,7 +364,10 @@ fn set_ui_scale(window: tauri::WebviewWindow, scale: Option<f64>) -> Result<f64,
     fit_window_scale_only(&window, clamped)
 }
 
-fn fit_window_scale_only(window: &tauri::WebviewWindow, scale_pref: Option<f64>) -> Result<f64, String> {
+fn fit_window_scale_only(
+    window: &tauri::WebviewWindow,
+    scale_pref: Option<f64>,
+) -> Result<f64, String> {
     let resolved = match scale_pref {
         Some(s) => s,
         None => {
@@ -508,10 +377,7 @@ fn fit_window_scale_only(window: &tauri::WebviewWindow, scale_pref: Option<f64>)
                 .ok_or("no monitor")?;
             let dpi = monitor.scale_factor();
             let work = monitor.work_area();
-            auto_ui_scale(
-                work.size.width as f64 / dpi,
-                work.size.height as f64 / dpi,
-            )
+            auto_ui_scale(work.size.width as f64 / dpi, work.size.height as f64 / dpi)
         }
     };
     window.set_zoom(resolved).map_err(|e| e.to_string())?;
@@ -545,6 +411,7 @@ fn sweep_charset(paths: &[String], ch: char) -> Vec<String> {
                         let Ok(data) = parser::read_sfnt(std::path::Path::new(path)) else {
                             continue;
                         };
+                        let data = repair::readable(data);
                         let count = ttf_parser::fonts_in_collection(&data).unwrap_or(1);
                         let covered = (0..count).any(|i| {
                             ttf_parser::Face::parse(&data, i)
@@ -568,24 +435,69 @@ fn sweep_charset(paths: &[String], ch: char) -> Vec<String> {
 }
 
 #[tauri::command]
-async fn get_preview_font(path: String, face_index: u32) -> Result<tauri::ipc::Response, String> {
+async fn get_preview_font(
+    path: String,
+    face_index: u32,
+    raw: Option<bool>,
+) -> Result<tauri::ipc::Response, String> {
+    local::check(&path)?;
+    if !parser::is_font_file(std::path::Path::new(&path)) {
+        return Err("Select a font file".into());
+    }
+    if raw.unwrap_or(false) {
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+        if bytes.starts_with(b"ttcf") {
+            return repair::standalone(&bytes, face_index)
+                .map(|face| tauri::ipc::Response::new(repair::readable(face)))
+                .ok_or_else(|| "Unsupported collection face.".into());
+        }
+        return Ok(tauri::ipc::Response::new(repair::readable(bytes)));
+    }
     let data = parser::read_sfnt(std::path::Path::new(&path))?;
     match repair::rebuild(&data, face_index) {
         Some(fixed) => {
-            diag::log(&format!("preview: webview refused {path}, rebuilt a clean copy"));
+            diag::log(&format!(
+                "preview: webview refused {path}, rebuilt a clean copy"
+            ));
             Ok(tauri::ipc::Response::new(fixed))
         }
         None => {
-            diag::log(&format!("preview: webview refused {path}, no clean copy possible"));
+            diag::log(&format!(
+                "preview: webview refused {path}, no clean copy possible"
+            ));
             Err(format!("couldn't rebuild a preview for {path}"))
         }
     }
 }
 
 #[tauri::command]
-fn get_charset(path: String, face_index: u32) -> Result<Vec<u32>, String> {
+async fn proof_data(
+    path: String,
+    face_index: u32,
+    expected: Option<String>,
+    repaired: bool,
+) -> Result<tauri::ipc::Response, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let file = std::path::Path::new(&path);
+        local::check(file)?;
+        if !parser::is_font_file(file) {
+            return Err("Select a font file.".to_string());
+        }
+        let bytes = std::fs::read(file).map_err(|e| e.to_string())?;
+        proof::verify(&bytes, expected.as_deref())?;
+        let data = parser::to_sfnt(bytes).ok_or("Cannot decode font.")?;
+        proof::standalone(data, face_index, repaired).map(tauri::ipc::Response::new)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+async fn get_charset(path: String, face_index: u32) -> Result<Vec<u32>, String> {
     let data = parser::read_sfnt(std::path::Path::new(&path))?;
-    let face = ttf_parser::Face::parse(&data, face_index).map_err(|e| e.to_string())?;
+    let symbol = repair::from_symbol(&data);
+    let face = ttf_parser::Face::parse(symbol.as_deref().unwrap_or(&data), face_index)
+        .map_err(|e| e.to_string())?;
     let mut cps: Vec<u32> = Vec::new();
     if let Some(cmap) = face.tables().cmap {
         for sub in cmap.subtables {
@@ -593,7 +505,9 @@ fn get_charset(path: String, face_index: u32) -> Result<Vec<u32>, String> {
                 continue;
             }
             sub.codepoints(|cp| {
-                if cp > 0x20 && cp != 0x7f {
+                // In a symbol font, U+F0xx are the same characters again.
+                let again = symbol.is_some() && (0xf000..=0xf0ff).contains(&cp);
+                if cp > 0x20 && cp != 0x7f && !again {
                     cps.push(cp);
                 }
             });
@@ -606,65 +520,24 @@ fn get_charset(path: String, face_index: u32) -> Result<Vec<u32>, String> {
 }
 
 #[tauri::command]
-fn export_font(src: String, dest: String) -> Result<(), String> {
-    export::export_file(std::path::Path::new(&src), std::path::Path::new(&dest))
-}
-
-#[tauri::command]
-fn write_text_file(path: String, content: String) -> Result<(), String> {
+fn write_text_file(store: State<Store>, path: String, content: String) -> Result<(), String> {
+    synced::guard(&*store.0.lock().map_err(|e| e.to_string())?, &path)?;
+    local::check(&path)?;
     std::fs::write(&path, content).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 fn read_text_file(path: String) -> Result<String, String> {
+    local::check(&path)?;
     let meta = std::fs::metadata(&path).map_err(|e| e.to_string())?;
-    if meta.len() > 8 * 1024 * 1024 {
+    if meta.len() > tag_io::LIMIT as u64 {
         return Err("file is too large to be a library export".into());
     }
     std::fs::read_to_string(&path).map_err(|e| e.to_string())
 }
 
-static SESSION_ACTIVATED: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
-
 #[tauri::command]
-fn set_fonts_active_session(store: State<Store>, paths: Vec<String>) -> Result<(), String> {
-    let mut state = store.0.lock().map_err(|e| e.to_string())?;
-    let total = paths.len();
-    let batch = activation::sync_many(&mut state, &paths, true);
-    store::save(&state)?;
-    diag::batch(true, total, batch.failed.len());
-    if let Ok(mut session) = SESSION_ACTIVATED.lock() {
-        session.extend(batch.done);
-    }
-    activation::batch_error(&batch.failed, total)
-}
-
-fn revert_session_activations(app: &tauri::AppHandle) {
-    use tauri::Manager;
-    let paths: Vec<String> = match SESSION_ACTIVATED.lock() {
-        Ok(mut s) => std::mem::take(&mut *s),
-        Err(_) => return,
-    };
-    if paths.is_empty() {
-        return;
-    }
-    let store = app.state::<Store>();
-    let mut guard = match store.0.lock() {
-        Ok(g) => g,
-        Err(_) => return,
-    };
-    activation::sync_many(&mut guard, &paths, false);
-    affinity::revert_session(&mut guard);
-    let _ = store::save(&guard);
-}
-
-#[tauri::command]
-fn write_binary_file(path: String, data: Vec<u8>) -> Result<(), String> {
-    std::fs::write(&path, data).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-fn get_features(path: String, face_index: u32) -> Result<Vec<String>, String> {
+async fn get_features(path: String, face_index: u32) -> Result<Vec<String>, String> {
     let data = parser::read_sfnt(std::path::Path::new(&path))?;
     let face = ttf_parser::Face::parse(&data, face_index).map_err(|e| e.to_string())?;
     let mut tags: Vec<String> = Vec::new();
@@ -683,30 +556,14 @@ fn get_features(path: String, face_index: u32) -> Result<Vec<String>, String> {
 }
 
 #[tauri::command]
-async fn export_fonts(files: Vec<export::GroupFile>, dest_dir: String) -> Result<export::Report, String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        export::export_flat(std::path::Path::new(&dest_dir), &files)
-    })
-    .await
-    .map_err(|e| e.to_string())?
-}
-
-#[tauri::command]
-fn is_scanned_folder(store: State<Store>, dir: String) -> Result<bool, String> {
-    let state = store.0.lock().map_err(|e| e.to_string())?;
-    let roots: Vec<std::path::PathBuf> = scanner::all_dirs(&state.scan_dirs())
-        .into_iter()
-        .map(|(root, _)| root)
-        .collect();
-    Ok(export::is_inside(std::path::Path::new(&dir), &roots))
-}
-
-#[tauri::command]
-async fn export_collection(
+async fn copy_fonts(
+    store: State<'_, Store>,
     dest_dir: String,
     name: String,
     families: Vec<export::Group>,
 ) -> Result<export::Report, String> {
+    synced::guard(&*store.0.lock().map_err(|e| e.to_string())?, &dest_dir)?;
+    local::check(&dest_dir)?;
     tauri::async_runtime::spawn_blocking(move || {
         export::export(std::path::Path::new(&dest_dir), &name, &families)
     })
@@ -714,68 +571,47 @@ async fn export_collection(
     .map_err(|e| e.to_string())?
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct Settings {
-    extra_dirs: Vec<String>,
-    watch_enabled: bool,
-    auto_activate_imports: bool,
-    library_dir: Option<String>,
-    library_dir_enabled: bool,
-    affinity_enabled: bool,
-    affinity_deactivate_on_quit: bool,
-    online_fonts_enabled: bool,
-    #[serde(default)]
-    keep_static_styles: bool,
+#[tauri::command]
+fn get_folders(store: State<Store>) -> Result<Vec<String>, String> {
+    let state = store.0.lock().map_err(|e| e.to_string())?;
+    Ok(watched::roots(&state.extra_dirs))
 }
 
 #[tauri::command]
-fn get_settings(store: State<Store>) -> Result<Settings, String> {
-    let state = store.0.lock().map_err(|e| e.to_string())?;
-    Ok(Settings {
-        extra_dirs: state.extra_dirs.clone(),
-        watch_enabled: state.watch_enabled,
-        auto_activate_imports: state.auto_activate_imports,
-        library_dir: state.library_dir.clone(),
-        library_dir_enabled: state.library_dir_enabled,
-        affinity_enabled: state.affinity_enabled,
-        affinity_deactivate_on_quit: state.affinity_deactivate_on_quit,
-        online_fonts_enabled: state.online_fonts_enabled,
-        keep_static_styles: state.keep_static_styles,
-    })
-}
-
-#[tauri::command(async)]
-fn set_settings(
+fn set_folders(
     app: tauri::AppHandle,
     store: State<Store>,
-    settings: Settings,
+    folders: Vec<String>,
 ) -> Result<(), String> {
-    let scanned = {
+    let folders = watched::roots(&folders);
+    {
         let mut state = store.0.lock().map_err(|e| e.to_string())?;
-        state.extra_dirs = settings.extra_dirs.clone();
-        state.watch_enabled = settings.watch_enabled;
-        state.auto_activate_imports = settings.auto_activate_imports;
-        state.library_dir = settings.library_dir.clone();
-        state.library_dir_enabled = settings.library_dir_enabled;
-        state.affinity_enabled = settings.affinity_enabled;
-        state.affinity_deactivate_on_quit = settings.affinity_deactivate_on_quit;
-        state.online_fonts_enabled = settings.online_fonts_enabled;
-        state.keep_static_styles = settings.keep_static_styles;
-        store::save(&state)?;
-        state.scan_dirs()
-    };
-    allow_dir(
-        &app,
-        &scanner::effective_managed_dir(
-            settings
-                .library_dir_enabled
-                .then(|| settings.library_dir.as_deref())
-                .flatten(),
-        ),
-    );
-    allow_previews(&app, &scanned);
-    apply_watch(&app)
+        for p in folders.iter().filter(|p| !state.extra_dirs.contains(p)) {
+            local::check(p)?;
+            synced::guard_tree(&state, p)?;
+            if !std::path::Path::new(p).is_dir() {
+                return Err(format!("Folder is not available locally: {p}"));
+            }
+        }
+        let before = std::mem::replace(&mut state.extra_dirs, folders.clone());
+        if let Err(e) = store::save(&state) {
+            state.extra_dirs = before;
+            return Err(e);
+        }
+    }
+    watch(&app, &folders)
+}
+
+/// Ask the sync app for fonts that it keeps online only. They show up when
+/// they have arrived. Returns how many it has been asked for.
+#[tauri::command]
+async fn download_fonts(store: State<'_, Store>, paths: Vec<String>) -> Result<usize, String> {
+    let roots = get_folders(store)?;
+    let asked = paths
+        .iter()
+        .filter(|p| roots.iter().any(|root| synced::below(p, root)))
+        .filter(|p| local::keep_here(std::path::Path::new(p)).is_ok());
+    Ok(asked.count())
 }
 
 #[tauri::command]
@@ -783,38 +619,23 @@ fn portable_dir() -> Option<String> {
     store::portable_dir().map(|dir| dir.to_string_lossy().into_owned())
 }
 
-#[tauri::command]
-fn default_library_dir() -> String {
-    scanner::managed_font_dir().to_string_lossy().into_owned()
-}
-
-fn allow_dir(app: &tauri::AppHandle, dir: &std::path::Path) {
-    let dir = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-    let _ = app.asset_protocol_scope().allow_directory(&dir, true);
-}
-
-fn allow_previews(app: &tauri::AppHandle, extra: &[String]) {
-    let scope = app.asset_protocol_scope();
-    for (dir, _) in scanner::all_dirs(extra) {
-        let dir = std::fs::canonicalize(&dir).unwrap_or(dir);
-        let _ = scope.allow_directory(&dir, true);
-    }
-}
-
-fn apply_watch(app: &tauri::AppHandle) -> Result<(), String> {
+fn watch(app: &tauri::AppHandle, extra: &[String]) -> Result<(), String> {
     let handle: State<watcher::WatchHandle> = app.state();
     let mut slot = handle.0.lock().map_err(|e| e.to_string())?;
-    let (enabled, scanned) = {
-        let store: State<Store> = app.state();
-        let state = store.0.lock().map_err(|e| e.to_string())?;
-        (state.watch_enabled, state.scan_dirs())
-    };
     *slot = None;
-    if enabled {
-        let dirs = scanner::all_dirs(&scanned).into_iter().map(|(d, _)| d).collect();
-        *slot = Some(watcher::start(app.clone(), dirs)?);
-    }
+    let dirs = scanner::all_dirs(extra)
+        .into_iter()
+        .map(|(d, _, _)| d)
+        .collect();
+    *slot = Some(watcher::start(app.clone(), dirs)?);
     Ok(())
+}
+
+/// Started by Windows at sign-in: keep the fonts in step, show no window.
+struct Hidden(bool);
+#[tauri::command]
+fn starts_hidden(hidden: State<Hidden>) -> bool {
+    hidden.0
 }
 
 fn close_to_tray_enabled(app: &tauri::AppHandle) -> bool {
@@ -841,7 +662,7 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
     use tauri::menu::{Menu, MenuItem};
     use tauri::tray::TrayIconBuilder;
 
-    let show = MenuItem::with_id(app, "show", "Show ZFontManager", true, None::<&str>)?;
+    let show = MenuItem::with_id(app, "show", "Show TypeCast", true, None::<&str>)?;
     let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
     let menu = Menu::with_items(app, &[&show, &quit])?;
 
@@ -850,18 +671,11 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         .ok_or_else(|| tauri::Error::InvalidIcon(std::io::Error::other("no bundled window icon")))?
         .clone();
 
-    let builder = TrayIconBuilder::with_id("main-tray")
+    TrayIconBuilder::with_id("main-tray")
         .icon(icon)
-        .tooltip("ZFontManager")
-        .menu(&menu);
-
-    let builder = if cfg!(target_os = "windows") {
-        builder.show_menu_on_left_click(false)
-    } else {
-        builder
-    };
-
-    builder
+        .tooltip("TypeCast")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main(app),
             "quit" => app.exit(0),
@@ -882,23 +696,6 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
 }
 
 #[tauri::command]
-fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
-    use tauri_plugin_autostart::ManagerExt;
-    let mgr = app.autolaunch();
-    if enabled {
-        mgr.enable().map_err(|e| e.to_string())
-    } else {
-        mgr.disable().map_err(|e| e.to_string())
-    }
-}
-
-#[tauri::command]
-fn get_autostart(app: tauri::AppHandle) -> Result<bool, String> {
-    use tauri_plugin_autostart::ManagerExt;
-    app.autolaunch().is_enabled().map_err(|e| e.to_string())
-}
-
-#[tauri::command]
 fn get_prefs(store: State<Store>) -> Result<serde_json::Value, String> {
     let state = store.0.lock().map_err(|e| e.to_string())?;
     Ok(state.prefs.clone())
@@ -911,346 +708,70 @@ fn set_prefs(store: State<Store>, prefs: serde_json::Value) -> Result<(), String
     store::save(&state)
 }
 
-#[tauri::command]
-fn open_url(url: String) -> Result<(), String> {
-    if !url.starts_with("https://") && !url.starts_with("http://") {
-        return Err(format!("refusing to open non-web URL: {url}"));
-    }
-
-    #[cfg(target_os = "linux")]
-    let spawned = std::process::Command::new("xdg-open").arg(&url).spawn();
-
-    #[cfg(target_os = "macos")]
-    let spawned = std::process::Command::new("open").arg(&url).spawn();
-
-    #[cfg(target_os = "windows")]
-    let spawned = {
-        use std::os::windows::process::CommandExt;
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-        std::process::Command::new("cmd")
-            .args(["/C", "start", "", &url])
-            .creation_flags(CREATE_NO_WINDOW)
-            .spawn()
-    };
-
-    spawned.map(|_| ()).map_err(|e| e.to_string())
+fn stop_with(message: &str) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR};
+    let (text, title) = (registry::wide(message), registry::wide("TypeCast"));
+    let owner = std::ptr::null_mut();
+    unsafe { MessageBoxW(owner, text.as_ptr(), title.as_ptr(), MB_ICONERROR) };
 }
 
-#[tauri::command]
-async fn studio_available() -> bool {
-    #[cfg(feature = "studio-bridge")]
-    return studio_bridge::available().await;
-    #[cfg(not(feature = "studio-bridge"))]
-    false
-}
-
-#[tauri::command]
-async fn studio_open(paths: Vec<String>) -> Result<(), String> {
-    #[cfg(feature = "studio-bridge")]
-    return studio_bridge::open(paths).await;
-    #[cfg(not(feature = "studio-bridge"))]
-    {
-        let _ = paths;
-        Err("not available".into())
-    }
-}
-
-#[tauri::command]
-fn adobe_available() -> bool {
-    adobe::available()
-}
-
-#[tauri::command]
-async fn apply_font_in_app(
-    app: String,
-    postscript_name: String,
-    label: String,
-) -> Result<String, String> {
-    let target = adobe::Target::parse(&app)?;
-    tauri::async_runtime::spawn_blocking(move || adobe::apply(target, &postscript_name, &label))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[derive(serde::Serialize)]
-#[serde(rename_all = "camelCase")]
-struct EditorsInfo {
-    editors: Vec<editors::Editor>,
-    suggested: Option<editors::Editor>,
-}
-
-async fn detect_fontforge() -> Result<Option<editors::Editor>, String> {
-    tauri::async_runtime::spawn_blocking(editors::detect_fontforge)
-        .await
-        .map_err(|e| e.to_string())
-}
-
-fn save_editors(
-    store: &State<'_, Store>,
-    list: Vec<editors::Editor>,
-) -> Result<Vec<editors::Editor>, String> {
-    let mut state = store.0.lock().map_err(|e| e.to_string())?;
-    state.editors = Some(list.clone());
-    store::save(&state)?;
-    Ok(list)
-}
-
-fn current_editors(store: &State<'_, Store>) -> Result<Vec<editors::Editor>, String> {
-    let state = store.0.lock().map_err(|e| e.to_string())?;
-    Ok(state.editors.clone().unwrap_or_default())
-}
-
-#[tauri::command]
-async fn editors_get(store: State<'_, Store>) -> Result<EditorsInfo, String> {
-    let detected = detect_fontforge().await?;
-    let mut state = store.0.lock().map_err(|e| e.to_string())?;
-    if state.editors.is_none() {
-        if let Some(found) = &detected {
-            state.editors = Some(vec![found.clone()]);
-            store::save(&state)?;
-        }
-    }
-    let editors = state.editors.clone().unwrap_or_default();
-    let suggested = detected.filter(|found| !editors::knows(&editors, found));
-    Ok(EditorsInfo { editors, suggested })
-}
-
-#[tauri::command]
-async fn editor_add(
-    app: tauri::AppHandle,
-    window: tauri::WebviewWindow,
-    store: State<'_, Store>,
-    title: String,
-) -> Result<Option<Vec<editors::Editor>>, String> {
-    use tauri_plugin_dialog::DialogExt;
-    let dialog = app.dialog().file().set_title(title).set_parent(&window);
-    #[cfg(target_os = "windows")]
-    let dialog = dialog.add_filter("Programs", &["exe", "bat", "cmd", "com"]);
-    let picked = tauri::async_runtime::spawn_blocking(move || dialog.blocking_pick_file())
-        .await
-        .map_err(|e| e.to_string())?;
-    let Some(picked) = picked else {
-        return Ok(None);
-    };
-    let path = picked.into_path().map_err(|e| e.to_string())?;
-    editors::check_program(&path)?;
-    let mut list = current_editors(&store)?;
-    let program = path.to_string_lossy().into_owned();
-    if !list.iter().any(|e| e.program == program) {
-        list.push(editors::Editor {
-            id: editors::next_id(&list),
-            name: editors::display_name(&path),
-            program,
-            args: String::new(),
-        });
-    }
-    save_editors(&store, list).map(Some)
-}
-
-#[tauri::command]
-async fn editor_add_detected(store: State<'_, Store>) -> Result<Vec<editors::Editor>, String> {
-    let found = detect_fontforge()
-        .await?
-        .ok_or_else(|| "FontForge was not found".to_string())?;
-    let mut list = current_editors(&store)?;
-    if !editors::knows(&list, &found) {
-        list.insert(0, found);
-    }
-    save_editors(&store, list)
-}
-
-#[tauri::command]
-fn editor_update(
-    store: State<'_, Store>,
-    id: String,
-    name: String,
-    args: String,
-) -> Result<Vec<editors::Editor>, String> {
-    let mut list = current_editors(&store)?;
-    let editor = list
-        .iter_mut()
-        .find(|e| e.id == id)
-        .ok_or_else(|| "unknown editor".to_string())?;
-    if !name.trim().is_empty() {
-        editor.name = name.trim().to_string();
-    }
-    editor.args = args.trim().to_string();
-    save_editors(&store, list)
-}
-
-#[tauri::command]
-fn editor_remove(store: State<'_, Store>, id: String) -> Result<Vec<editors::Editor>, String> {
-    let mut list = current_editors(&store)?;
-    list.retain(|e| e.id != id);
-    save_editors(&store, list)
-}
-
-#[tauri::command]
-async fn editor_open(store: State<'_, Store>, id: String, path: String) -> Result<(), String> {
-    let editor = current_editors(&store)?
-        .into_iter()
-        .find(|e| e.id == id)
-        .ok_or_else(|| "unknown editor".to_string())?;
-    if !std::path::Path::new(&path).is_file() {
-        return Err(format!("{path} was not found"));
-    }
-    tauri::async_runtime::spawn_blocking(move || editors::open(&editor, &path))
-        .await
-        .map_err(|e| e.to_string())?
-}
-
-#[cfg(target_os = "macos")]
-fn install_macos_zoom_monitor(handle: tauri::AppHandle) {
-    use block2::RcBlock;
-    use objc2_app_kit::{NSEvent, NSEventMask, NSEventModifierFlags, NSEventType};
-    use std::cell::RefCell;
-    use std::ptr::NonNull;
-    use std::time::{Duration, Instant};
-    use tauri::Emitter;
-
-    struct State {
-        mag_acc: f64,
-        last_mag: Instant,
-        scroll_acc: f64,
-        last_scroll: Instant,
-    }
-
-    let state = RefCell::new(State {
-        mag_acc: 0.0,
-        last_mag: Instant::now(),
-        scroll_acc: 0.0,
-        last_scroll: Instant::now(),
-    });
-
-    let block = RcBlock::new(move |event: NonNull<NSEvent>| -> *mut NSEvent {
-        let ev = unsafe { event.as_ref() };
-        let ty = ev.r#type();
-        let mods = ev.modifierFlags();
-        let now = Instant::now();
-
-        if ty == NSEventType::Magnify {
-            let mag = ev.magnification();
-            if mag != 0.0 {
-                let mut st = state.borrow_mut();
-                if now.duration_since(st.last_mag) > Duration::from_millis(350)
-                    || (st.mag_acc != 0.0 && mag.signum() != st.mag_acc.signum())
-                {
-                    st.mag_acc = 0.0;
-                }
-                st.last_mag = now;
-                st.mag_acc += mag;
-                if st.mag_acc.abs() >= 0.12 {
-                    let step: i8 = if st.mag_acc > 0.0 { 1 } else { -1 };
-                    st.mag_acc = 0.0;
-                    let _ = handle.emit("native-zoom", step);
-                }
-            }
-            return std::ptr::null_mut();
-        }
-
-        if ty == NSEventType::ScrollWheel
-            && (mods.contains(NSEventModifierFlags::Command)
-                || mods.contains(NSEventModifierFlags::Control))
-        {
-            let dy = ev.scrollingDeltaY();
-            if dy != 0.0 {
-                if !ev.hasPreciseScrollingDeltas() {
-                    let step: i8 = if dy > 0.0 { 1 } else { -1 };
-                    let _ = handle.emit("native-zoom", step);
-                } else {
-                    let mut st = state.borrow_mut();
-                    if now.duration_since(st.last_scroll) > Duration::from_millis(350)
-                        || (st.scroll_acc != 0.0 && dy.signum() != st.scroll_acc.signum())
-                    {
-                        st.scroll_acc = 0.0;
-                    }
-                    st.last_scroll = now;
-                    st.scroll_acc += dy;
-                    if st.scroll_acc.abs() >= 30.0 {
-                        let step: i8 = if st.scroll_acc > 0.0 { 1 } else { -1 };
-                        st.scroll_acc = 0.0;
-                        let _ = handle.emit("native-zoom", step);
-                    }
-                }
-            }
-            return std::ptr::null_mut();
-        }
-
-        if ty == NSEventType::KeyDown
-            && mods.contains(NSEventModifierFlags::Command)
-            && !mods.contains(NSEventModifierFlags::Option)
-            && !mods.contains(NSEventModifierFlags::Control)
-        {
-            let code = ev.keyCode();
-            if code == 24 || code == 69 {
-                let _ = handle.emit("native-zoom", 1i8);
-                return std::ptr::null_mut();
-            }
-            if code == 27 || code == 78 {
-                let _ = handle.emit("native-zoom", -1i8);
-                return std::ptr::null_mut();
-            }
-            if code == 29 || code == 82 {
-                let _ = handle.emit("native-zoom", 0i8);
-                return std::ptr::null_mut();
-            }
-        }
-
-        event.as_ptr()
-    });
-
-    let mask = NSEventMask::Magnify | NSEventMask::ScrollWheel | NSEventMask::KeyDown;
-    if let Some(monitor) =
-        unsafe { NSEvent::addLocalMonitorForEventsMatchingMask_handler(mask, &block) }
-    {
-        std::mem::forget(monitor);
-    }
-}
-
-#[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    #[cfg(target_os = "windows")]
+    if let Err(e) = store::prepare_profile() {
+        return stop_with(&e);
+    }
+    let background = std::env::args_os().any(|arg| arg == startup::BACKGROUND);
+    // Two running copies would overwrite each other's tags and settings.
+    let Some(claim) = startup::claim(&store::app_data_dir(), background) else {
+        return;
+    };
+    let state = match store::load() {
+        Ok(state) => state,
+        Err(e) => return stop_with(&e),
+    };
     if let Some(dir) = store::portable_dir() {
         unsafe { std::env::set_var("WEBVIEW2_USER_DATA_FOLDER", dir.join("WebView2")) };
     }
-    let mut state = store::load();
     diag::session_start();
-    activation::reconcile(&mut state);
-    #[cfg(feature = "studio-bridge")]
-    studio_bridge::cleanup_leftovers();
+    startup::refresh_autostart();
 
     let ui_scale_pref = state
         .prefs
         .get("uiScale")
         .and_then(|v| v.as_f64())
         .map(|s| s.clamp(0.5, 2.0));
-    let scanned = state.scan_dirs();
-    let library_dir = state.active_library_dir().map(|s| s.to_owned());
-    let linked_dirs: Vec<String> = state.linked.iter().cloned().collect();
+    let extra_dirs = state.extra_dirs.clone();
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
-        .plugin(tauri_plugin_fs::init())
-        .plugin(tauri_plugin_autostart::init(
-            tauri_plugin_autostart::MacosLauncher::LaunchAgent,
-            None,
-        ))
         .manage(Store(std::sync::Mutex::new(state)))
+        .manage(scanner::Cache::new(
+            store::app_data_dir().join("scan-cache.json"),
+        ))
         .manage(watcher::WatchHandle(std::sync::Mutex::new(None)))
         .setup(move |app| {
-            #[cfg(feature = "studio-bridge")]
-            {
-                app.manage(studio_bridge::StudioBridge(std::sync::Mutex::new(None)));
-                studio_bridge::start(app.handle());
-            }
-            #[cfg(target_os = "macos")]
-            install_macos_zoom_monitor(app.handle().clone());
+            synced::start(app.handle());
+            let tray_ok = build_tray(app.handle()).is_ok();
+            // Without a tray icon there would be no way to open the window.
+            app.manage(Hidden(background && tray_ok));
+            let window =
+                tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
+                    .on_navigation(|url| {
+                        (matches!(url.scheme(), "http" | "https")
+                            && url.host_str() == Some("tauri.localhost")
+                            && url.port().is_none())
+                            || url.scheme() == "tauri" && url.host_str() == Some("localhost")
+                            || cfg!(debug_assertions)
+                                && url.host_str() == Some("localhost")
+                                && url.port() == Some(1420)
+                    })
+                    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+                    .build()?;
+            window.set_title("TypeCast")?;
             if let Some(window) = app.get_webview_window("main") {
                 fit_window(&window, ui_scale_pref);
             }
-            let tray_ok = build_tray(app.handle()).is_ok();
+            let handle = app.handle().clone();
+            claim.on_request(move || show_main(&handle));
             if let Some(window) = app.get_webview_window("main") {
                 let handle = app.handle().clone();
                 window.on_window_event(move |event| {
@@ -1264,108 +785,54 @@ pub fn run() {
                     }
                 });
             }
-            allow_previews(app.handle(), &scanned);
-            allow_dir(app.handle(), &store::covers_dir());
-            allow_dir(
-                app.handle(),
-                &scanner::effective_managed_dir(library_dir.as_deref()),
-            );
-            for path in &linked_dirs {
-                if let Some(parent) = std::path::Path::new(path).parent() {
-                    allow_dir(app.handle(), parent);
-                }
-            }
-            let watch_app = app.handle().clone();
-            std::thread::spawn(move || {
-                let _ = apply_watch(&watch_app);
-            });
-            if !cfg!(target_os = "linux") {
-                let affinity_app = app.handle().clone();
-                std::thread::spawn(move || loop {
-                    affinity::tick(&affinity_app);
-                    std::thread::sleep(std::time::Duration::from_secs(2));
-                });
-            }
+            let _ = watch(app.handle(), &extra_dirs);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
-            set_autostart,
-            get_autostart,
+            startup::set_autostart,
+            startup::get_autostart,
+            starts_hidden,
             scan_fonts,
-            set_font_active,
+            font_license,
             set_fonts_active,
-            set_fonts_active_session,
-            install_fonts,
-            uninstall_font,
+            synced::turn_on,
+            synced::turn_off,
+            synced::synced_folder_status,
+            synced::count_fonts,
+            synced::set_synced_folder,
+            synced::sync_synced_folder,
+            synced::stop_synced_folder,
+            delete_fonts,
+            linked_fonts,
+            forget_fonts,
             list_trash,
-            affinity_connection,
-            affinity_link,
-            affinity_session_activate,
-            online_catalogue,
-            online_family,
-            online_download,
-            online_preview,
-            online_card_preview,
-            online_clear_staging,
-            online_hosts,
-            nerd_catalogue,
-            nerd_preview,
-            nerd_download,
-            nerd_clear_staging,
             restore_from_trash,
-            delete_trash_entry,
             empty_trash,
+            local::reveal_local,
             get_tags,
-            set_tags,
+            get_tag_workspace,
+            save_tag_workspace,
+            tag_exchange,
             get_collections,
-            set_collection,
-            delete_collection,
-            rename_collection,
-            export_font,
-            export_fonts,
-            is_scanned_folder,
-            export_collection,
-            write_text_file,
-            read_text_file,
-            write_binary_file,
-            get_features,
             get_favorites,
-            get_covers,
-            set_cover,
-            remove_cover,
-            set_favorite,
             get_notes,
             set_note,
-            play_sound,
+            copy_fonts,
+            write_text_file,
+            read_text_file,
+            get_features,
             get_charset,
+            fonts_with_char,
+            proof_data,
             get_preview_font,
             portable_dir,
-            fonts_with_char,
             set_ui_scale,
             get_prefs,
             set_prefs,
-            get_settings,
-            set_settings,
-            default_library_dir,
-            open_url,
-            adobe_available,
-            apply_font_in_app,
-            studio_available,
-            studio_open,
-            editors_get,
-            editor_add,
-            editor_add_detected,
-            editor_update,
-            editor_remove,
-            editor_open
+            get_folders,
+            set_folders,
+            download_fonts,
         ])
-        .build(tauri::generate_context!())
-        .expect("error while building tauri application")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
-                revert_session_activations(app);
-                #[cfg(feature = "studio-bridge")]
-                studio_bridge::shutdown(app);
-            }
-        });
+        .run(tauri::generate_context!())
+        .expect("error while running TypeCast");
 }

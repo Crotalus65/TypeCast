@@ -1,0 +1,368 @@
+/* The print window */
+
+.pf-dialog {
+  width: min(1000px, 96vw);
+  height: min(798px, 94vh);
+  max-width: none;
+  max-height: none;
+  margin: auto;
+  padding: 0;
+  overflow: hidden;
+  color: var(--text);
+  background: var(--card);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  border-radius: var(--radius-window);
+  box-shadow: var(--shadow-window);
+  font-size: 13px;
+}
+.pf-dialog[open] {
+  display: flex;
+  flex-direction: column;
+}
+.pf-dialog::backdrop {
+  background: rgba(0, 0, 0, 0.3);
+}
+.pf-head,
+.pf-actions,
+.pf-modes label,
+.pf-choices label,
+.pf-browser,
+.pf-small-buttons {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pf-head {
+  flex: none;
+  gap: 12px;
+  padding: 14px 18px 14px 22px;
+  border-bottom: 1px solid var(--line);
+}
+.pf-head h2 {
+  flex: none;
+  font-size: 18px;
+  font-weight: 600;
+}
+.pf-head > span {
+  margin-left: auto;
+  color: var(--quiet);
+}
+.pf-head > span,
+.pf-browser strong,
+.pf-choices span,
+.pf-choices small {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pf-layout {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(300px, 40%) 1fr;
+}
+.pf-left {
+  min-height: 0;
+  padding: 18px 22px;
+  overflow-y: auto;
+}
+.pf-right {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-left: 1px solid var(--line);
+  background: #e7e7e7;
+}
+.pf-modes {
+  display: grid;
+  gap: 4px;
+}
+.pf-modes label {
+  padding: 9px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+}
+.pf-modes label:hover,
+.pf-choices label:hover {
+  background: var(--hover);
+}
+.pf-modes label:has(:checked) {
+  border-color: rgba(0, 95, 184, 0.35);
+  background: var(--accent-tint);
+}
+.pf-modes label span {
+  margin-left: auto;
+  color: var(--quiet);
+  font-variant-numeric: tabular-nums;
+}
+.pf-dialog :is(input[type="radio"], input[type="checkbox"]) {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  accent-color: var(--accent);
+}
+.pf-field {
+  display: block;
+  margin-top: 16px;
+  font-weight: 600;
+}
+.pf-field > :is(input, textarea) {
+  margin-top: 5px;
+  font-weight: 400;
+}
+.pf-paragraph {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.pf-paragraph select {
+  font-weight: 400;
+}
+.pf-custom > .field {
+  margin-top: 14px;
+}
+.pf-choices {
+  max-height: clamp(125px, 25vh, 205px);
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.pf-choices label {
+  padding: 6px 10px;
+}
+.pf-choices small {
+  display: block;
+}
+.pf-small-buttons {
+  justify-content: space-between;
+  padding: 7px 2px;
+}
+.pf-left > .link {
+  margin-top: 12px;
+}
+.pf-stage {
+  flex: 1;
+  position: relative;
+  display: grid;
+  place-items: center;
+  min-height: 0;
+  overflow: hidden;
+  isolation: isolate;
+}
+.pf-preview-paper {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 816px;
+  height: 1056px;
+}
+.pf-preview-paper:not(:empty) {
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.14);
+}
+.pf-notice {
+  max-height: 56%;
+  margin: 15px;
+  overflow: auto;
+  text-align: center;
+  color: var(--quiet);
+  overflow-wrap: anywhere;
+}
+.pf-warning-text {
+  max-height: 78px;
+  margin: 0 15px 6px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  font-size: var(--small);
+  color: var(--text);
+}
+.pf-warning-text svg {
+  display: inline;
+  margin-right: 5px;
+  vertical-align: middle;
+}
+.pf-browser {
+  min-width: 0;
+  justify-content: center;
+  padding: 1px 14px 10px;
+  font-size: var(--small);
+  font-variant-numeric: tabular-nums;
+}
+.pf-browser span {
+  white-space: nowrap;
+}
+.pf-browser strong {
+  max-width: 60%;
+  font-weight: 500;
+}
+.pf-actions {
+  flex: none;
+  padding: 12px 18px 12px 22px;
+  border-top: 1px solid var(--line);
+}
+.pf-actions span {
+  margin-right: auto;
+  font-size: var(--small);
+  color: var(--quiet);
+}
+.pf-status h3 {
+  font-size: 16px;
+  font-weight: 600;
+}
+.pf-status p {
+  margin: 12px 0;
+  overflow-wrap: anywhere;
+}
+.pf-status progress {
+  width: 100%;
+  margin-top: 14px;
+}
+.pf-issues {
+  margin: 16px 0;
+}
+.pf-issues li {
+  padding: 10px 0;
+  overflow-wrap: anywhere;
+  font-size: var(--small);
+  border-top: 1px solid var(--line);
+}
+
+/* Letter pages use identical metrics in the preview and print document. */
+@page {
+  size: Letter;
+  margin: 0;
+}
+#typecast-pages {
+  position: fixed;
+  left: -12000px;
+  top: 0;
+  visibility: hidden;
+  pointer-events: none;
+  width: 8.5in;
+}
+.pf-sheet,
+.pf-sheet * {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+  letter-spacing: normal;
+  word-spacing: normal;
+  text-transform: none;
+  font-synthesis: none;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.pf-sheet {
+  flex: none;
+  width: 8.5in;
+  height: 11in;
+  display: flex;
+  flex-direction: column;
+  padding: 0.5in;
+  overflow: hidden;
+  color: #121212;
+  background: white;
+  text-align: left;
+  direction: ltr;
+  font:
+    10pt/1.3 "Segoe UI",
+    Arial,
+    sans-serif;
+  break-after: page;
+  break-inside: avoid;
+}
+.pf-sheet:last-child {
+  break-after: auto;
+}
+.pf-sheet > * {
+  flex: none;
+}
+.pf-sheet header {
+  border-bottom: 0.75pt solid #151515;
+  padding-bottom: 10pt;
+}
+.pf-sheet .pf-kicker {
+  margin-bottom: 5pt;
+  font:
+    8pt/1.2 "Consolas",
+    monospace;
+  text-transform: uppercase;
+  letter-spacing: 1.2pt;
+}
+.pf-sheet .pf-face-name {
+  font: 22pt/1.15 var(--proof-face);
+  margin-bottom: 4pt;
+}
+.pf-sheet .pf-filename {
+  font:
+    8pt/1.3 "Consolas",
+    monospace;
+}
+.pf-sheet .pf-charset {
+  padding: 16pt 0 14pt;
+}
+.pf-sheet .pf-glyphs {
+  font: 16pt/1.34 var(--proof-sample);
+  padding-bottom: 4.5pt;
+}
+.pf-sheet .pf-pangram {
+  font: 25pt/1.25 var(--proof-sample);
+  padding-bottom: 17pt;
+  text-wrap: balance;
+  white-space: pre-wrap;
+}
+/* Lines as long as in the Sample window, with the font's own line spacing. */
+.pf-sheet .pf-body {
+  width: 6.5in;
+  font: 12pt/normal var(--proof-sample);
+  white-space: pre-wrap;
+  padding-bottom: 10pt;
+}
+.pf-sheet footer {
+  margin-top: auto;
+  padding-top: 8pt;
+  border-top: 0.75pt solid #151515;
+  font:
+    7.5pt/1.38 "Consolas",
+    monospace;
+}
+.pf-sheet .pf-warning {
+  white-space: pre-line;
+  padding-bottom: 4pt;
+}
+.pf-sheet .pf-warning:empty {
+  display: none;
+}
+.pf-sheet footer div {
+  display: flex;
+  justify-content: space-between;
+}
+@media print {
+  html,
+  body {
+    margin: 0 !important;
+    padding: 0 !important;
+    width: 8.5in !important;
+    height: auto !important;
+    overflow: visible !important;
+    background: white !important;
+    color: black !important;
+  }
+  body > *:not(#typecast-pages),
+  .pf-dialog,
+  .pf-dialog[open],
+  dialog::backdrop {
+    display: none !important;
+  }
+  #typecast-pages {
+    display: block !important;
+    position: static !important;
+    visibility: visible !important;
+    pointer-events: auto;
+  }
+  .pf-sheet {
+    box-shadow: none !important;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}

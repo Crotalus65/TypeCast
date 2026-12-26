@@ -1,10 +1,9 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import "@fontsource-variable/inter";
-import "@fontsource-variable/jetbrains-mono";
-import "./design/tokens.css";
-import "./app.css";
 import App from "./App";
+import "./design/base.css";
+import "./design/app.css";
+import "./design/proofs.css";
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>

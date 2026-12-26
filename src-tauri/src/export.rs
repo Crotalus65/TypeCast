@@ -35,14 +35,30 @@ const RESERVED: [&str; 22] = [
 pub fn folder_name(name: &str) -> String {
     let cleaned: String = name
         .chars()
-        .map(|c| if c.is_control() || "<>:\"/\\|?*".contains(c) { '_' } else { c })
+        .map(|c| {
+            if c.is_control() || "<>:\"/\\|?*".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
         .collect();
-    let mut out: String = cleaned.trim().trim_end_matches(['.', ' ']).chars().take(120).collect();
+    let mut out: String = cleaned
+        .trim()
+        .trim_end_matches(['.', ' '])
+        .chars()
+        .take(120)
+        .collect();
     out = out.trim_end_matches(['.', ' ']).to_string();
     if out.is_empty() {
         return "_".to_string();
     }
-    let stem = out.split('.').next().unwrap_or("").trim().to_ascii_uppercase();
+    let stem = out
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_uppercase();
     if RESERVED.contains(&stem.as_str()) {
         out.insert(0, '_');
     }
@@ -51,7 +67,9 @@ pub fn folder_name(name: &str) -> String {
 
 fn same_bytes(a: &Path, b: &Path) -> bool {
     match (fs::metadata(a), fs::metadata(b)) {
-        (Ok(x), Ok(y)) if x.len() == y.len() => matches!((fs::read(a), fs::read(b)), (Ok(x), Ok(y)) if x == y),
+        (Ok(x), Ok(y)) if x.len() == y.len() => {
+            matches!((fs::read(a), fs::read(b)), (Ok(x), Ok(y)) if x == y)
+        }
         _ => false,
     }
 }
@@ -67,96 +85,47 @@ fn numbered(name: &OsStr, n: u32) -> std::ffi::OsString {
     out
 }
 
-enum Spot {
-    Free(PathBuf),
-    AlreadyThere,
-    Repeat,
-}
-
-fn place(dir: &Path, name: &OsStr, source: &Path, taken: &mut HashSet<String>) -> Spot {
+pub(crate) fn place(
+    dir: &Path,
+    name: &OsStr,
+    source: &Path,
+    taken: &mut HashSet<String>,
+) -> Result<(PathBuf, bool), String> {
     let mut n = 1;
     loop {
-        let candidate = if n == 1 { name.to_os_string() } else { numbered(name, n) };
+        let candidate = if n == 1 {
+            name.to_os_string()
+        } else {
+            numbered(name, n)
+        };
         let key = candidate.to_string_lossy().to_lowercase();
         let target = dir.join(&candidate);
-        if !target.exists() {
-            if taken.insert(key) {
-                return Spot::Free(target);
+        crate::local::check(&target)?;
+        if !taken.contains(&key) {
+            if !target.exists() {
+                taken.insert(key);
+                return Ok((target, true));
             }
-        } else if same_bytes(source, &target) {
-            return if taken.insert(key) { Spot::AlreadyThere } else { Spot::Repeat };
+            if same_bytes(source, &target) {
+                taken.insert(key);
+                return Ok((target, false));
+            }
         }
         n += 1;
     }
 }
 
-fn copy_files(dir: &Path, files: &[GroupFile], failed: &mut Vec<String>) -> u32 {
-    let mut taken: HashSet<String> = HashSet::new();
-    let mut seen: HashSet<&str> = HashSet::new();
-    let mut copied = 0;
-    for file in files {
-        if !seen.insert(file.path.as_str()) {
-            continue;
-        }
-        let logical = Path::new(&file.path);
-        let source = file.read_from.as_deref().map(Path::new).unwrap_or(logical);
-        let Some(file_name) = logical.file_name() else {
-            failed.push(file.path.clone());
-            continue;
-        };
-        match place(dir, file_name, source, &mut taken) {
-            Spot::Free(target) => {
-                if let Err(e) = fs::copy(source, &target) {
-                    failed.push(format!("{}: {e}", file.path));
-                    continue;
-                }
-            }
-            Spot::AlreadyThere => {}
-            Spot::Repeat => continue,
-        }
-        copied += 1;
-    }
-    copied
-}
-
-pub fn same_file(a: &Path, b: &Path) -> bool {
-    matches!((fs::canonicalize(a), fs::canonicalize(b)), (Ok(x), Ok(y)) if x == y)
-}
-
-pub fn export_file(source: &Path, dest: &Path) -> Result<(), String> {
-    if same_file(source, dest) {
-        return Ok(());
-    }
-    fs::copy(source, dest).map(|_| ()).map_err(|e| e.to_string())
-}
-
-pub fn export_flat(dest: &Path, files: &[GroupFile]) -> Result<Report, String> {
+/// One folder per family. A name puts them all in a folder of their own.
+pub fn export(dest: &Path, name: &str, groups: &[Group]) -> Result<Report, String> {
     if !dest.is_dir() {
         return Err("destination is not a directory".into());
     }
-    let mut report = Report {
-        folder: dest.to_string_lossy().into_owned(),
-        ..Report::default()
+    let root = if name.is_empty() {
+        dest.to_path_buf()
+    } else {
+        dest.join(folder_name(name))
     };
-    report.files = copy_files(dest, files, &mut report.failed);
-    Ok(report)
-}
-
-pub fn is_inside(dest: &Path, roots: &[PathBuf]) -> bool {
-    let Ok(dest) = fs::canonicalize(dest) else {
-        return false;
-    };
-    roots
-        .iter()
-        .filter_map(|root| fs::canonicalize(root).ok())
-        .any(|root| dest.starts_with(root))
-}
-
-pub fn export(dest: &Path, collection: &str, groups: &[Group]) -> Result<Report, String> {
-    if !dest.is_dir() {
-        return Err("destination is not a directory".into());
-    }
-    let root = dest.join(folder_name(collection));
+    crate::local::check(&root)?;
     fs::create_dir_all(&root).map_err(|e| e.to_string())?;
     let mut report = Report {
         folder: root.to_string_lossy().into_owned(),
@@ -173,11 +142,37 @@ pub fn export(dest: &Path, collection: &str, groups: &[Group]) -> Result<Report,
             n += 1;
         }
         let dir = root.join(&name);
+        crate::local::check(&dir)?;
         if let Err(e) = fs::create_dir_all(&dir) {
             report.failed.push(format!("{}: {e}", group.name));
             continue;
         }
-        let copied = copy_files(&dir, &group.files, &mut report.failed);
+        let mut taken: HashSet<String> = HashSet::new();
+        let mut copied = 0;
+        let mut seen: HashSet<&str> = HashSet::new();
+        for file in &group.files {
+            if !seen.insert(file.path.as_str()) {
+                continue;
+            }
+            let logical = Path::new(&file.path);
+            let source = file.read_from.as_deref().map(Path::new).unwrap_or(logical);
+            if let Err(e) = crate::local::check(source) {
+                report.failed.push(format!("{}: {e}", file.path));
+                continue;
+            }
+            let Some(file_name) = logical.file_name() else {
+                report.failed.push(file.path.clone());
+                continue;
+            };
+            let (target, needs_copy) = place(&dir, file_name, source, &mut taken)?;
+            if needs_copy {
+                if let Err(e) = fs::copy(source, &target) {
+                    report.failed.push(format!("{}: {e}", file.path));
+                    continue;
+                }
+            }
+            copied += 1;
+        }
         if copied > 0 {
             report.families += 1;
             report.files += copied;
@@ -200,7 +195,10 @@ mod tests {
     }
 
     fn file(path: &Path) -> GroupFile {
-        GroupFile { path: path.to_string_lossy().into_owned(), read_from: None }
+        GroupFile {
+            path: path.to_string_lossy().into_owned(),
+            read_from: None,
+        }
     }
 
     #[test]
@@ -236,8 +234,14 @@ mod tests {
         fs::create_dir_all(&out).unwrap();
 
         let groups = vec![
-            Group { name: "Inter".into(), files: vec![file(&regular), file(&bold), file(&regular)] },
-            Group { name: "Odd/Name".into(), files: vec![file(&dup_a), file(&dup_b)] },
+            Group {
+                name: "Inter".into(),
+                files: vec![file(&regular), file(&bold), file(&regular)],
+            },
+            Group {
+                name: "Odd/Name".into(),
+                files: vec![file(&dup_a), file(&dup_b)],
+            },
             Group {
                 name: "Lato".into(),
                 files: vec![GroupFile {
@@ -245,8 +249,14 @@ mod tests {
                     read_from: Some(parked.to_string_lossy().into_owned()),
                 }],
             },
-            Group { name: "inter".into(), files: vec![file(&bold)] },
-            Group { name: "Empty".into(), files: vec![] },
+            Group {
+                name: "inter".into(),
+                files: vec![file(&bold)],
+            },
+            Group {
+                name: "Empty".into(),
+                files: vec![],
+            },
         ];
         let report = export(&out, "Client: X", &groups).unwrap();
         let root = out.join("Client_ X");
@@ -254,11 +264,23 @@ mod tests {
         assert_eq!(report.families, 4);
         assert_eq!(report.files, 6);
         assert!(report.failed.is_empty());
-        assert_eq!(fs::read(root.join("Inter/Inter-Regular.ttf")).unwrap(), b"regular");
-        assert_eq!(fs::read(root.join("Inter/Inter-Bold.ttf")).unwrap(), b"bold");
+        assert_eq!(
+            fs::read(root.join("Inter/Inter-Regular.ttf")).unwrap(),
+            b"regular"
+        );
+        assert_eq!(
+            fs::read(root.join("Inter/Inter-Bold.ttf")).unwrap(),
+            b"bold"
+        );
         assert_eq!(fs::read(root.join("Odd_Name/Font.otf")).unwrap(), b"first");
-        assert_eq!(fs::read(root.join("Odd_Name/Font (2).otf")).unwrap(), b"second");
-        assert_eq!(fs::read(root.join("Lato/Lato-Regular.ttf")).unwrap(), b"lato");
+        assert_eq!(
+            fs::read(root.join("Odd_Name/Font (2).otf")).unwrap(),
+            b"second"
+        );
+        assert_eq!(
+            fs::read(root.join("Lato/Lato-Regular.ttf")).unwrap(),
+            b"lato"
+        );
         assert!(root.join("inter (2)/Inter-Bold.ttf").is_file());
         assert!(!root.join("Empty").exists());
         assert!(regular.is_file() && dup_b.is_file());
@@ -270,8 +292,14 @@ mod tests {
 
         fs::write(&regular, b"changed").unwrap();
         export(&out, "Client: X", &groups).unwrap();
-        assert_eq!(fs::read(root.join("Inter/Inter-Regular.ttf")).unwrap(), b"regular");
-        assert_eq!(fs::read(root.join("Inter/Inter-Regular (2).ttf")).unwrap(), b"changed");
+        assert_eq!(
+            fs::read(root.join("Inter/Inter-Regular.ttf")).unwrap(),
+            b"regular"
+        );
+        assert_eq!(
+            fs::read(root.join("Inter/Inter-Regular (2).ttf")).unwrap(),
+            b"changed"
+        );
 
         let _ = fs::remove_dir_all(&tmp);
     }
@@ -288,81 +316,10 @@ mod tests {
         let report = export(&tmp, "C", &groups).unwrap();
         assert_eq!(report.files, 1);
         assert_eq!(report.failed.len(), 1);
+        let plain = export(&tmp, "", &groups).unwrap();
+        assert_eq!(plain.folder, tmp.to_string_lossy());
+        assert!(tmp.join("Mixed").join("Real.ttf").is_file());
         assert!(export(&tmp.join("nope"), "C", &groups).is_err());
-        let _ = fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn exporting_again_into_the_source_folder_adds_nothing() {
-        let tmp = temp("again");
-        let fonts = tmp.join("Fonts");
-        fs::create_dir_all(&fonts).unwrap();
-        fs::write(fonts.join("A.ttf"), b"aaaa").unwrap();
-        fs::write(fonts.join("B.ttf"), b"bbbb").unwrap();
-        let all = || -> Vec<PathBuf> {
-            walkdir::WalkDir::new(&fonts)
-                .sort_by_file_name()
-                .into_iter()
-                .filter_map(|e| e.ok())
-                .filter(|e| e.file_type().is_file())
-                .map(|e| e.into_path())
-                .collect()
-        };
-        for _ in 0..3 {
-            let files = all().iter().map(|p| file(p)).collect();
-            let report = export(&fonts, "Fonts", &[Group { name: "A".into(), files }]).unwrap();
-            assert_eq!(report.files, 2);
-            assert_eq!(all().len(), 4);
-        }
-        assert_eq!(fs::read(fonts.join("A.ttf")).unwrap(), b"aaaa");
-        let _ = fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn exporting_a_font_onto_itself_keeps_it() {
-        let tmp = temp("self");
-        let font = tmp.join("A.ttf");
-        fs::write(&font, b"font").unwrap();
-        let report = export_flat(&tmp, &[file(&font)]).unwrap();
-        assert_eq!((report.files, report.failed.len()), (1, 0));
-        export_file(&font, &font).unwrap();
-        assert_eq!(fs::read(&font).unwrap(), b"font");
-        assert_eq!(fs::read_dir(&tmp).unwrap().count(), 1);
-        let _ = fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn flat_export_never_replaces_another_font() {
-        let tmp = temp("flat");
-        let out = tmp.join("out");
-        fs::create_dir_all(&out).unwrap();
-        let font = tmp.join("A.ttf");
-        fs::write(&font, b"new").unwrap();
-        fs::write(out.join("A.ttf"), b"old").unwrap();
-        let gone = tmp.join("Gone.ttf");
-        let parked = GroupFile {
-            path: tmp.join("Off.ttf").to_string_lossy().into_owned(),
-            read_from: Some(font.to_string_lossy().into_owned()),
-        };
-        let report = export_flat(&out, &[file(&gone), file(&font), parked]).unwrap();
-        assert_eq!((report.files, report.failed.len()), (2, 1));
-        assert_eq!(fs::read(out.join("A.ttf")).unwrap(), b"old");
-        assert_eq!(fs::read(out.join("A (2).ttf")).unwrap(), b"new");
-        assert_eq!(fs::read(out.join("Off.ttf")).unwrap(), b"new");
-        let _ = fs::remove_dir_all(&tmp);
-    }
-
-    #[test]
-    fn knows_when_a_folder_is_inside_a_watched_one() {
-        let tmp = temp("inside");
-        let watched = tmp.join("Fonts");
-        fs::create_dir_all(watched.join("sub")).unwrap();
-        fs::create_dir_all(tmp.join("Fonts2")).unwrap();
-        let roots = [watched.clone(), tmp.join("missing")];
-        assert!(is_inside(&watched, &roots));
-        assert!(is_inside(&watched.join("sub"), &roots));
-        assert!(!is_inside(&tmp.join("Fonts2"), &roots));
-        assert!(!is_inside(&tmp, &roots));
         let _ = fs::remove_dir_all(&tmp);
     }
 }

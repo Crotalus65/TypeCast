@@ -1,7 +1,8 @@
+// Every call to the Windows side, in one place.
 import { invoke } from "@tauri-apps/api/core";
+import type { Workspace } from "./tagBook";
 
 export type FontFormat = "otf" | "ttf" | "woff" | "woff2" | "unknown";
-export type FontSource = "system" | "user" | "managed";
 export type Classification = "serif" | "sans" | "mono" | "display" | "script" | "unknown";
 
 export interface VariationAxis {
@@ -11,18 +12,19 @@ export interface VariationAxis {
   max: number;
 }
 
+/** One face as the scan reports it. library.ts adds what the interface needs. */
 export interface FontFace {
   id: string;
   path: string;
-
+  contentHash: string;
+  /** Set on TypeCast's working copy of a font in the synced folder. */
+  syncedSource: string | null;
   previewPath: string | null;
   faceIndex: number;
   family: string;
   style: string;
   postscriptName: string | null;
   foundry: string | null;
-  license: string | null;
-  licenseUrl: string | null;
   format: FontFormat;
   isVariable: boolean;
   axes: VariationAxis[];
@@ -34,264 +36,152 @@ export interface FontFace {
   features: string[];
   glyphCount: number;
   fileSize: number;
-  createdAt: number | null;
-  source: FontSource;
+  source: "system" | "user";
   installable: boolean;
-  deactivatable: boolean;
   active: boolean;
 }
 
-export interface TrashEntry {
+export interface SyncEntry {
+  relative: string;
+  contentHash?: string | null;
+  copyPath: string | null;
+  /** cached: the last good copy is still on. waiting: being downloaded. */
+  kind: "active" | "cached" | "waiting" | "error" | "skipped";
+  message: string | null;
+}
+export interface SyncStatus {
+  path: string | null;
+  running: boolean;
+  lastSync: number | null;
+  entries: SyncEntry[];
+  folders: string[];
+  problems: string[];
+}
+
+export interface FileToAdd {
+  path: string;
+  family: string;
+  /** Where in the synced folder, if not in a folder named after the family. */
+  folder?: string;
+}
+export interface FileToRemove {
+  relative: string;
+  family: string;
+}
+export interface Change {
+  status: SyncStatus;
+  /** Paths in the synced folder that were added or removed. */
+  changed: string[];
+  failed: string[];
+}
+
+export interface CopyGroup {
+  name: string;
+  files: { path: string; readFrom: string | null }[];
+}
+export interface CopyReport {
+  folder: string;
+  families: number;
+  files: number;
+  failed: string[];
+}
+export interface ScanProgress {
+  done: number;
+  total: number;
+}
+export interface OldTrashEntry {
   id: string;
   originalPath: string;
   trashedPath: string;
   family: string;
   trashedAt: number;
 }
-
-export interface ExportFile {
-  path: string;
-  readFrom: string | null;
+export interface ScanFound {
+  fonts: FontFace[];
+  folders: string[];
+  /** Fonts in your folders that a sync app keeps online only. */
+  away: string[];
 }
-
-export interface ExportGroup {
-  name: string;
-  files: ExportFile[];
+export interface License {
+  text: string | null;
+  url: string | null;
 }
-
-export interface ExportReport {
-  folder: string;
-  families: number;
-  files: number;
-  failed: string[];
-}
-
-export interface InstallResult {
-  installed: FontFace[];
-  errors: string[];
-  duplicates: string[];
-  folders: { name: string; families: string[] }[];
-  families: string[];
-  skippedStatic: string[];
-}
-
-export interface ScanProgress {
-  done: number;
-  total: number;
-}
-
-export interface InstallProgress {
-  file: string;
-  done: number;
-  total: number;
-  ok: boolean;
-  error: string | null;
-}
-
-export type AdobeApp = "photoshop" | "illustrator";
-
-export interface Editor {
-  id: string;
-  name: string;
-  program: string;
-  args: string;
-}
-
-export interface EditorsInfo {
-  editors: Editor[];
-  suggested: Editor | null;
-}
-
-export interface AppSettings {
-  extraDirs: string[];
-  watchEnabled: boolean;
-  autoActivateImports: boolean;
-  libraryDir: string | null;
-  libraryDirEnabled: boolean;
-  affinityEnabled: boolean;
-  affinityDeactivateOnQuit: boolean;
-  onlineFontsEnabled: boolean;
-  keepStaticStyles: boolean;
-}
-
-export interface OnlineFamily {
-  id: string;
-  family: string;
-  category: string;
-  weights: number[];
-  styles: string[];
-  subsets: string[];
-  variable: boolean;
-  license: string;
-  lastModified: string;
-}
-
-export interface OnlineCatalogue {
-  fetchedAt: number;
-  fromCache: boolean;
-  families: OnlineFamily[];
-}
-
-export interface OnlineFile {
-  name: string;
-  style: string;
-  weight: number;
-  filename: string;
-  postScriptName: string;
-  fullName: string;
-  copyright: string;
-}
-
-export interface OnlineFamilyDetail {
-  id: string;
-  family: string;
-  designer: string;
-  category: string;
-  license: string;
-  licenseName: string;
-  licenseUrl: string;
-  reservedFontName: string | null;
-  copyright: string;
-  files: OnlineFile[];
-  licenseText: string;
-  sourceDir: string;
-}
-
-export interface OnlineDownloadResult {
-  family: string;
-  families: string[];
-  paths: string[];
-  licensePath: string;
-}
-
-export interface OnlineProgress {
-  id: string;
-  file: string;
-  done: number;
-  total: number;
-  bytes: boolean;
-}
-
-export interface NerdFamily {
-  id: string;
-  family: string;
-  patchedName: string;
-  original: string;
-  description: string;
-  license: string;
-  licenseName: string;
-  licenseShort: string;
-  reservedName: boolean;
-  monospaced: boolean;
-  version: string;
-  previewSource: string;
-  sha256: string;
-}
-
-export interface NerdCatalogue {
-  fetchedAt: number;
-  fromCache: boolean;
-  release: string;
-  families: NerdFamily[];
-}
-
-export type NerdVariant = "standard" | "mono" | "propo";
-
-export interface AffinityConnection {
-  reachable: boolean;
-  version: string | null;
-  docCount: number;
-  error: string | null;
-}
-
-export type InstallMode = "link" | "move";
 
 export const ipc = {
-  getSettings: () => invoke<AppSettings>("get_settings"),
-  setSettings: (settings: AppSettings) => invoke<void>("set_settings", { settings }),
-  defaultLibraryDir: () => invoke<string>("default_library_dir"),
-  portableDir: () => invoke<string | null>("portable_dir"),
-  affinityConnection: () => invoke<AffinityConnection>("affinity_connection"),
-  affinitySessionActivate: (paths: string[]) =>
-    invoke<string[]>("affinity_session_activate", { paths }),
-  onlineCatalogue: (force: boolean) => invoke<OnlineCatalogue>("online_catalogue", { force }),
-  onlineFamily: (id: string) => invoke<OnlineFamilyDetail>("online_family", { id }),
-  onlineDownload: (id: string) => invoke<OnlineDownloadResult>("online_download", { id }),
-  onlinePreview: (id: string) => invoke<string>("online_preview", { id }),
-  onlineCardPreview: (id: string) => invoke<ArrayBuffer>("online_card_preview", { id }),
-  onlineClearStaging: (id: string) => invoke<void>("online_clear_staging", { id }),
-  onlineHosts: () => invoke<string[]>("online_hosts"),
-  nerdCatalogue: (force: boolean) => invoke<NerdCatalogue>("nerd_catalogue", { force }),
-  nerdPreview: (id: string) => invoke<string>("nerd_preview", { id }),
-  nerdDownload: (id: string, variants: NerdVariant[]) =>
-    invoke<OnlineDownloadResult>("nerd_download", { id, variants }),
-  nerdClearStaging: (id: string) => invoke<void>("nerd_clear_staging", { id }),
-  getCovers: () => invoke<Record<string, string>>("get_covers"),
-  setCover: (family: string, source: string) => invoke<string>("set_cover", { family, source }),
-  removeCover: (family: string) => invoke<void>("remove_cover", { family }),
-  scanFonts: () => invoke<FontFace[]>("scan_fonts"),
-  setFontActive: (path: string, active: boolean) =>
-    invoke<void>("set_font_active", { path, active }),
+  /** No fonts in the answer means that nothing has changed since `known`. */
+  scanFonts: (deep: boolean, known: string) =>
+    invoke<{ revision: string; found: ScanFound | null }>("scan_fonts", { deep, known }),
+  getFolders: () => invoke<string[]>("get_folders"),
+  setFolders: (folders: string[]) => invoke<void>("set_folders", { folders }),
+  downloadFonts: (paths: string[]) => invoke<number>("download_fonts", { paths }),
+
+  turnOn: (fonts: FileToAdd[]) => invoke<Change>("turn_on", { fonts }),
+  turnOff: (fonts: FileToRemove[], here: string[]) => invoke<Change>("turn_off", { fonts, here }),
   setFontsActive: (paths: string[], active: boolean) =>
     invoke<void>("set_fonts_active", { paths, active }),
-  setFontsActiveSession: (paths: string[]) =>
-    invoke<void>("set_fonts_active_session", { paths }),
-  installFonts: (paths: string[], existing: string[], mode: InstallMode) =>
-    invoke<InstallResult>("install_fonts", { paths, existing, mode }),
-  uninstallFont: (path: string, family: string) =>
-    invoke<TrashEntry>("uninstall_font", { path, family }),
-  listTrash: () => invoke<TrashEntry[]>("list_trash"),
-  restoreFromTrash: (entryId: string) => invoke<void>("restore_from_trash", { entryId }),
-  deleteTrashEntry: (entryId: string) => invoke<void>("delete_trash_entry", { entryId }),
-  emptyTrash: () => invoke<void>("empty_trash"),
+  syncStatus: () => invoke<SyncStatus>("synced_folder_status"),
+  countFonts: (path: string) => invoke<number>("count_fonts", { path }),
+  setSyncedFolder: (path: string) => invoke<SyncStatus>("set_synced_folder", { path }),
+  syncNow: () => invoke<SyncStatus>("sync_synced_folder"),
+  stopSync: () => invoke<SyncStatus>("stop_synced_folder"),
+
+  deleteFonts: (paths: string[]) =>
+    invoke<{ path: string; error: string | null }[]>("delete_fonts", { paths }),
+  linkedFonts: () => invoke<string[]>("linked_fonts"),
+  forgetFonts: (paths: string[]) => invoke<void>("forget_fonts", { paths }),
+  copyFonts: (destDir: string, name: string, families: CopyGroup[]) =>
+    invoke<CopyReport>("copy_fonts", { destDir, name, families }),
+  reveal: (path: string) => invoke<void>("reveal_local", { path }),
+
   getTags: () => invoke<Record<string, string[]>>("get_tags"),
-  setTags: (family: string, tags: string[]) => invoke<void>("set_tags", { family, tags }),
+  tagWorkspace: () => invoke<unknown>("get_tag_workspace"),
+  saveTagWorkspace: (workspace: Workspace, tags: Record<string, string[]>) =>
+    invoke<void>("save_tag_workspace", { workspace, tags }),
+  tagExchange: (directory: string, expected: string | null = null, payload: string | null = null) =>
+    invoke<{ text: string | null; revision: string | null }>("tag_exchange", {
+      directory,
+      expected,
+      payload,
+    }),
+  // From before 0.26. Read once, and turned into tags.
+  getCollections: () => invoke<Record<string, string[]>>("get_collections"),
   getFavorites: () => invoke<string[]>("get_favorites"),
   getNotes: () => invoke<Record<string, string>>("get_notes"),
   setNote: (family: string, note: string) => invoke<void>("set_note", { family, note }),
-  setFavorite: (family: string, favorite: boolean) =>
-    invoke<void>("set_favorite", { family, favorite }),
+
+  rawFont: (path: string, faceIndex: number) =>
+    invoke<ArrayBuffer>("get_preview_font", { path, faceIndex, raw: true }),
+  repairedFont: (path: string, faceIndex: number) =>
+    invoke<ArrayBuffer>("get_preview_font", { path, faceIndex, raw: false }),
+  proofData: (face: FontFace, repaired: boolean) =>
+    invoke<ArrayBuffer>("proof_data", {
+      path: face.previewPath ?? face.path,
+      faceIndex: face.faceIndex,
+      expected: face.contentHash,
+      repaired,
+    }),
   getCharset: (path: string, faceIndex: number) =>
     invoke<number[]>("get_charset", { path, faceIndex }),
   getFeatures: (path: string, faceIndex: number) =>
     invoke<string[]>("get_features", { path, faceIndex }),
-  readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
-  writeBinaryFile: (path: string, data: number[]) =>
-    invoke<void>("write_binary_file", { path, data }),
-  getCollections: () => invoke<Record<string, string[]>>("get_collections"),
-  setCollection: (name: string, families: string[]) =>
-    invoke<void>("set_collection", { name, families }),
-  deleteCollection: (name: string) => invoke<void>("delete_collection", { name }),
-  renameCollection: (from: string, to: string) =>
-    invoke<void>("rename_collection", { from, to }),
-  exportFont: (src: string, dest: string) => invoke<void>("export_font", { src, dest }),
-  writeTextFile: (path: string, content: string) =>
-    invoke<void>("write_text_file", { path, content }),
-  exportCollection: (destDir: string, name: string, families: ExportGroup[]) =>
-    invoke<ExportReport>("export_collection", { destDir, name, families }),
-  exportFonts: (files: ExportFile[], destDir: string) =>
-    invoke<ExportReport>("export_fonts", { files, destDir }),
-  isScannedFolder: (dir: string) => invoke<boolean>("is_scanned_folder", { dir }),
-  adobeAvailable: () => invoke<boolean>("adobe_available"),
-  studioAvailable: () => invoke<boolean>("studio_available"),
-  openInStudio: (paths: string[]) => invoke<void>("studio_open", { paths }),
-  editorsGet: () => invoke<EditorsInfo>("editors_get"),
-  editorAdd: (title: string) => invoke<Editor[] | null>("editor_add", { title }),
-  editorAddDetected: () => invoke<Editor[]>("editor_add_detected"),
-  editorUpdate: (id: string, name: string, args: string) =>
-    invoke<Editor[]>("editor_update", { id, name, args }),
-  editorRemove: (id: string) => invoke<Editor[]>("editor_remove", { id }),
-  editorOpen: (id: string, path: string) => invoke<void>("editor_open", { id, path }),
-  applyFontInApp: (app: AdobeApp, postscriptName: string, label: string) =>
-    invoke<string>("apply_font_in_app", { app, postscriptName, label }),
-  affinityLink: () => invoke<AffinityConnection | null>("affinity_link"),
-  setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
-  getAutostart: () => invoke<boolean>("get_autostart"),
-  getPreviewFont: (path: string, faceIndex: number) =>
-    invoke<ArrayBuffer>("get_preview_font", { path, faceIndex }),
-  getPrefs: () => invoke<Record<string, unknown> | null>("get_prefs"),
-  setPrefs: (prefs: Record<string, unknown>) => invoke<void>("set_prefs", { prefs }),
+  getLicense: (path: string, faceIndex: number) =>
+    invoke<License>("font_license", { path, faceIndex }),
   fontsWithChar: (paths: string[], codepoint: number) =>
     invoke<string[]>("fonts_with_char", { paths, codepoint }),
+
+  readTextFile: (path: string) => invoke<string>("read_text_file", { path }),
+  writeTextFile: (path: string, content: string) =>
+    invoke<void>("write_text_file", { path, content }),
+
+  listTrash: () => invoke<OldTrashEntry[]>("list_trash"),
+  restoreFromTrash: (entryId: string) => invoke<void>("restore_from_trash", { entryId }),
+  emptyTrash: () => invoke<string[]>("empty_trash"),
+
+  getPrefs: () => invoke<Record<string, unknown> | null>("get_prefs"),
+  setPrefs: (prefs: Record<string, unknown>) => invoke<void>("set_prefs", { prefs }),
   setUiScale: (scale: number | null) => invoke<number>("set_ui_scale", { scale }),
+  getAutostart: () => invoke<boolean>("get_autostart"),
+  setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
+  startsHidden: () => invoke<boolean>("starts_hidden"),
+  portableDir: () => invoke<string | null>("portable_dir"),
 };

@@ -17,21 +17,7 @@
     "core:window:allow-hide",
     "core:window:allow-unminimize",
     "core:window:allow-set-focus",
-    "autostart:default",
     "core:event:default",
-    "opener:default",
-    {
-      "identifier": "opener:allow-reveal-item-in-dir",
-      "allow": [
-        {
-          "path": "**"
-        },
-        {
-          "path": "/**"
-        }
-      ]
-    },
-    "dialog:default",
-    "fs:default"
+    "dialog:default"
   ]
 }

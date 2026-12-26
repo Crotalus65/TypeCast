@@ -1,11 +1,22 @@
-use crate::font_types::{FontFace, FontSource};
-use crate::parser;
-use serde::Serialize;
-use std::collections::HashSet;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
-use tauri::Emitter;
-use walkdir::WalkDir;
+//! Finds font files and describes them. What was read is remembered in
+//! `scan-cache.json`, so a rescan opens only files whose size or date changed.
+use crate::{
+    font_types::{FontFace, FontSource},
+    local, parser,
+    sync_core::millis,
+    watched,
+};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{HashMap, HashSet},
+    fs,
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicUsize, Ordering},
+        Mutex,
+    },
+};
 
 #[derive(Serialize, Clone)]
 #[serde(rename_all = "camelCase")]
@@ -14,273 +25,375 @@ pub struct ScanProgress {
     pub total: usize,
 }
 
-pub fn managed_font_dir() -> PathBuf {
-    #[cfg(target_os = "linux")]
-    {
-        dirs::data_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("fonts")
-            .join("ZFontManager")
-    }
-    #[cfg(target_os = "macos")]
-    {
-        dirs::home_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("Library/Fonts")
-    }
-    #[cfg(target_os = "windows")]
-    {
-        dirs::data_local_dir()
-            .unwrap_or_else(|| PathBuf::from("."))
-            .join("Microsoft\\Windows\\Fonts")
-    }
+/// Windows keeps fonts installed for one account here.
+pub fn user_font_dir() -> PathBuf {
+    dirs::data_local_dir()
+        .unwrap_or_else(|| PathBuf::from("."))
+        .join("Microsoft\\Windows\\Fonts")
 }
 
-pub fn effective_managed_dir(library_dir: Option<&str>) -> PathBuf {
-    match library_dir.map(str::trim).filter(|s| !s.is_empty()) {
-        Some(dir) => PathBuf::from(dir),
-        None => managed_font_dir(),
+pub fn all_dirs(extra: &[String]) -> Vec<(PathBuf, FontSource, bool)> {
+    let mut list = vec![
+        (
+            PathBuf::from("C:\\Windows\\Fonts"),
+            FontSource::System,
+            false,
+        ),
+        (user_font_dir(), FontSource::User, false),
+    ];
+    for dir in watched::roots(extra) {
+        list.push((PathBuf::from(dir), FontSource::User, true));
     }
+    list
 }
 
-fn font_dirs() -> Vec<(PathBuf, FontSource)> {
-    let mut dirs_list: Vec<(PathBuf, FontSource)> = Vec::new();
-    let home = dirs::home_dir().unwrap_or_else(|| PathBuf::from("."));
-
-    #[cfg(target_os = "linux")]
-    {
-        dirs_list.push((PathBuf::from("/usr/share/fonts"), FontSource::System));
-        dirs_list.push((PathBuf::from("/usr/local/share/fonts"), FontSource::System));
-        dirs_list.push((home.join(".local/share/fonts"), FontSource::User));
-        dirs_list.push((home.join(".fonts"), FontSource::User));
-    }
-    #[cfg(target_os = "macos")]
-    {
-        dirs_list.push((PathBuf::from("/System/Library/Fonts"), FontSource::System));
-        dirs_list.push((PathBuf::from("/Library/Fonts"), FontSource::System));
-        dirs_list.push((home.join("Library/Fonts"), FontSource::User));
-    }
-    #[cfg(target_os = "windows")]
-    {
-        dirs_list.push((PathBuf::from("C:\\Windows\\Fonts"), FontSource::System));
-        if let Some(local) = dirs::data_local_dir() {
-            dirs_list.push((local.join("Microsoft\\Windows\\Fonts"), FontSource::User));
+#[derive(Serialize)]
+pub struct ScanResult {
+    pub fonts: Vec<FontFace>,
+    pub folders: Vec<String>,
+    /// Fonts in your folders that a sync app keeps online only.
+    pub away: Vec<String>,
+}
+impl ScanResult {
+    /// The rest of a face follows from its location and the file's contents.
+    pub fn revision(&self) -> String {
+        let mut hash = Sha256::new();
+        for f in &self.fonts {
+            let source = f.synced_source.as_deref().unwrap_or_default();
+            for part in [&f.id, &f.content_hash, source] {
+                hash.update(part);
+                hash.update([0]);
+            }
+            hash.update([u8::from(f.active), u8::from(f.source == FontSource::User)]);
         }
-        let _ = home;
-    }
-
-    dirs_list
-}
-
-#[cfg(any(target_os = "linux", target_os = "macos"))]
-pub fn seen_by_system(path: &Path) -> bool {
-    font_dirs().iter().any(|(dir, _)| path.starts_with(dir))
-}
-
-fn classify(path: &std::path::Path, base_source: FontSource, managed: &Path) -> FontSource {
-    if base_source == FontSource::User && path.starts_with(managed) {
-        FontSource::Managed
-    } else {
-        base_source
-    }
-}
-
-pub fn all_dirs(extra: &[String]) -> Vec<(PathBuf, FontSource)> {
-    let mut dirs_list = font_dirs();
-    for d in extra {
-        dirs_list.push((PathBuf::from(d), FontSource::User));
-    }
-    dirs_list
-}
-
-static TURN: AtomicU64 = AtomicU64::new(0);
-
-pub fn next_turn() -> u64 {
-    TURN.fetch_add(1, Ordering::SeqCst) + 1
-}
-
-fn is_current(turn: u64) -> bool {
-    TURN.load(Ordering::SeqCst) == turn
-}
-
-fn is_trash_name(name: &str) -> bool {
-    let name = name.to_ascii_lowercase();
-    matches!(name.as_str(), ".trash" | ".trashes" | "$recycle.bin" | "#recycle" | "@recycle")
-        || name.starts_with(".trash-")
-}
-
-fn private_dirs() -> Vec<PathBuf> {
-    let app = crate::store::app_data_dir();
-    let mut dirs: Vec<PathBuf> = ["Trash", "Deactivated", "staging", "online"]
-        .iter()
-        .map(|name| app.join(name))
-        .collect();
-    if cfg!(target_os = "linux") {
-        dirs.extend(dirs::data_dir().map(|data| data.join("Trash")));
-    }
-    dirs
-}
-
-fn font_files(root: &Path, private: &[PathBuf], keep_going: impl Fn() -> bool) -> Vec<walkdir::DirEntry> {
-    WalkDir::new(root)
-        .follow_links(true)
-        .into_iter()
-        .filter_entry(|e| {
-            e.depth() == 0
-                || !e.file_type().is_dir()
-                || !(is_trash_name(&e.file_name().to_string_lossy()) || private.iter().any(|p| p == e.path()))
-        })
-        .take_while(|_| keep_going())
-        .filter_map(|e| e.ok())
-        .filter(|e| e.file_type().is_file() && parser::is_font_file(e.path()))
-        .collect()
-}
-
-pub fn scan_all(app: &tauri::AppHandle, extra: &[String], managed: &Path, turn: u64) -> Option<Vec<FontFace>> {
-    let alias_dir = managed_font_dir();
-    let watched: Vec<PathBuf> = extra.iter().filter_map(|d| std::fs::canonicalize(d).ok()).collect();
-    let private = private_dirs();
-    let files: Vec<(PathBuf, FontSource)> = all_dirs(extra)
-        .into_iter()
-        .flat_map(|(dir, source)| {
-            let alias_dir = &alias_dir;
-            let watched = &watched;
-            font_files(&dir, &private, || is_current(turn))
-                .into_iter()
-                .filter(move |e| !(e.path_is_symlink() && is_watched_alias(e.path(), alias_dir, watched)))
-                .map(move |e| (e.into_path(), source))
-        })
-        .collect();
-
-    let total = files.len();
-    let mut faces = Vec::with_capacity(total);
-    for (done, (path, base_source)) in files.into_iter().enumerate() {
-        if !is_current(turn) {
-            return None;
+        for path in self.folders.iter().chain(&self.away) {
+            hash.update(path);
+            hash.update([0]);
         }
-        let source = classify(&path, base_source, managed);
-        faces.extend(parser::parse_font_file(&path, source));
-        if done % 25 == 0 || done + 1 == total {
-            let _ = app.emit("scan:progress", ScanProgress { done: done + 1, total });
+        format!("{:x}", hash.finalize())
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+struct Known {
+    size: u64,
+    modified: u64,
+    faces: Vec<FontFace>,
+}
+type Files = HashMap<String, Known>;
+
+// Raise this whenever parser.rs starts to describe fonts differently.
+const FORMAT: u32 = 1;
+#[derive(Serialize, Deserialize)]
+struct Saved {
+    format: u32,
+    files: Files,
+}
+
+pub struct Cache {
+    file: PathBuf,
+    // None until the first scan loads it.
+    files: Mutex<Option<Files>>,
+}
+impl Cache {
+    pub fn new(file: PathBuf) -> Self {
+        Cache {
+            file,
+            files: Mutex::new(None),
         }
     }
-
-    faces.sort_by(|a, b| a.id.cmp(&b.id));
-    faces.dedup_by(|a, b| a.id == b.id);
-    is_current(turn).then_some(faces)
+    // The cache only saves time. If it is missing or damaged, read the fonts.
+    fn load(&self) -> Files {
+        fs::read(&self.file)
+            .ok()
+            .and_then(|bytes| serde_json::from_slice::<Saved>(&bytes).ok())
+            .filter(|saved| saved.format == FORMAT)
+            .map(|saved| saved.files)
+            .unwrap_or_default()
+    }
+    fn save(&self, files: &Files) {
+        #[derive(Serialize)]
+        struct Out<'a> {
+            format: u32,
+            files: &'a Files,
+        }
+        let temp = self.file.with_extension("json.tmp");
+        let out = Out {
+            format: FORMAT,
+            files,
+        };
+        if serde_json::to_vec(&out).is_ok_and(|json| fs::write(&temp, json).is_ok()) {
+            let _ = fs::rename(&temp, &self.file);
+        }
+    }
 }
 
-pub fn merge_linked(mut faces: Vec<FontFace>, linked: &HashSet<String>) -> Vec<FontFace> {
-    let mut linked_faces = Vec::new();
-    let mut targets = HashSet::new();
-    for path in linked {
-        let p = Path::new(path);
-        if !p.is_file() {
-            continue;
-        }
-        if let Ok(real) = std::fs::canonicalize(p) {
-            targets.insert(real);
-        }
-        linked_faces.extend(parser::parse_font_file(p, FontSource::Managed));
+fn describe(path: &Path, source: FontSource, before: Option<&Known>) -> Option<(Known, bool)> {
+    let meta = fs::metadata(path).ok()?;
+    let (size, modified) = (meta.len(), meta.modified().map(millis).unwrap_or(0));
+    if let Some(known) = before.filter(|k| k.size == size && k.modified == modified) {
+        return Some((known.clone(), false));
     }
-    if linked_faces.is_empty() {
-        return faces;
+    let faces = parser::parse_bytes(fs::read(path).ok()?, path, source);
+    Some((
+        Known {
+            size,
+            modified,
+            faces,
+        },
+        true,
+    ))
+}
+
+/// `deep` ignores what is remembered and reads every file again.
+pub fn read_all(
+    files: &[(PathBuf, FontSource)],
+    cache: &Cache,
+    deep: bool,
+    progress: &(dyn Fn(usize, usize) + Sync),
+) -> Vec<FontFace> {
+    let mut slot = cache.files.lock().unwrap_or_else(|e| e.into_inner());
+    let before = slot.take().unwrap_or_else(|| cache.load());
+    let next = AtomicUsize::new(0);
+    let finished = AtomicUsize::new(0);
+    let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4));
+    let work = || {
+        let mut mine: Vec<(usize, String, Known, bool)> = Vec::new();
+        loop {
+            let i = next.fetch_add(1, Ordering::Relaxed);
+            let Some((path, source)) = files.get(i) else {
+                return mine;
+            };
+            let key = path.to_string_lossy().into_owned();
+            let known = if deep { None } else { before.get(&key) };
+            if let Some((known, fresh)) = describe(path, *source, known) {
+                mine.push((i, key, known, fresh));
+            }
+            let done = finished.fetch_add(1, Ordering::Relaxed) + 1;
+            if done % 25 == 0 || done == files.len() {
+                progress(done, files.len());
+            }
+        }
+    };
+    let mut rows: Vec<_> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers).map(|_| scope.spawn(work)).collect();
+        handles
+            .into_iter()
+            .filter_map(|h| h.join().ok())
+            .flatten()
+            .collect()
+    });
+    rows.sort_by_key(|row| row.0);
+    let changed = rows.len() != before.len() || rows.iter().any(|row| row.3);
+    let mut faces = Vec::new();
+    let mut after = Files::with_capacity(rows.len());
+    for (i, key, known, _) in rows {
+        for face in &known.faces {
+            let mut face = face.clone();
+            face.source = files[i].1;
+            faces.push(face);
+        }
+        after.insert(key, known);
     }
-    let ids: HashSet<&str> = linked_faces.iter().map(|f| f.id.as_str()).collect();
-    faces.retain(|f| !ids.contains(f.id.as_str()) && !is_alias_of(Path::new(&f.path), &targets));
-    faces.extend(linked_faces);
+    if changed {
+        cache.save(&after);
+    }
+    *slot = Some(after);
     faces
 }
 
-fn is_watched_alias(path: &Path, alias_dir: &Path, watched: &[PathBuf]) -> bool {
-    cfg!(unix)
-        && path.parent() == Some(alias_dir)
-        && std::fs::canonicalize(path).is_ok_and(|real| watched.iter().any(|w| real.starts_with(w)))
+// The walk goes from the top down. Once a folder has passed the full check, its
+// contents only need a look at their own attributes.
+fn look(
+    dir: &Path,
+    is_watched: bool,
+    check: impl Fn(&Path) -> Result<(), String>,
+    away: &mut Vec<String>,
+) -> watched::Contents {
+    let missed = std::cell::RefCell::new(away);
+    let allowed = |p: &Path| {
+        let result = check(p);
+        if is_watched
+            && result.as_ref().is_err_and(|e| e == local::NOT_HERE)
+            && (parser::is_font_file(p) || local::is_folder(p))
+        {
+            missed.borrow_mut().push(p.to_string_lossy().into_owned());
+        }
+        result.is_ok()
+    };
+    watched::enumerate(dir, is_watched, allowed, parser::is_font_file)
 }
 
-fn is_alias_of(path: &Path, targets: &HashSet<PathBuf>) -> bool {
-    std::fs::symlink_metadata(path).is_ok_and(|m| m.file_type().is_symlink())
-        && std::fs::canonicalize(path).is_ok_and(|real| targets.contains(&real))
+pub fn scan(
+    extra: &[String],
+    linked: &HashSet<String>,
+    cache: &Cache,
+    deep: bool,
+    progress: &(dyn Fn(usize, usize) + Sync),
+) -> ScanResult {
+    let mut files = Vec::new();
+    let mut folders = Vec::new();
+    let mut away = Vec::new();
+    let mut seen = HashSet::new();
+    let mut add = |path: PathBuf, source| {
+        if seen.insert(crate::registry::normalize(&path.to_string_lossy())) {
+            files.push((path, source));
+        }
+    };
+    for (dir, source, is_watched) in all_dirs(extra) {
+        let check = |p: &Path| {
+            if p == dir {
+                local::check(p)
+            } else {
+                local::check_child(p)
+            }
+        };
+        let found = look(&dir, is_watched, check, &mut away);
+        folders.extend(found.directories);
+        for path in found.files {
+            add(path, source);
+        }
+    }
+    // Single files that earlier versions added without watching their folder.
+    for path in linked {
+        let p = Path::new(path);
+        if local::check(p).is_ok() && p.is_file() {
+            add(p.to_owned(), FontSource::User);
+        }
+    }
+    let mut fonts = read_all(&files, cache, deep, progress);
+    fonts.sort_by(|a, b| a.id.cmp(&b.id));
+    fonts.dedup_by(|a, b| a.id == b.id);
+    away.sort();
+    away.dedup();
+    ScanResult {
+        fonts,
+        folders,
+        away,
+    }
 }
 
-#[cfg(all(test, unix))]
+#[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::{Duration, SystemTime};
 
-    #[test]
-    fn managed_symlink_is_alias_of_linked_original() {
-        let tmp = std::env::temp_dir().join(format!("zfm-alias-{}", std::process::id()));
-        let library = tmp.join("library");
-        std::fs::create_dir_all(&library).unwrap();
-        let original = tmp.join("Original.otf");
-        let other = tmp.join("Other.otf");
-        std::fs::write(&original, b"font").unwrap();
-        std::fs::write(&other, b"font").unwrap();
-        let alias = library.join("Original.otf");
-        let copy = library.join("Copy.otf");
-        std::os::unix::fs::symlink(&original, &alias).unwrap();
-        std::fs::write(&copy, b"font").unwrap();
-        let unrelated = library.join("Other.otf");
-        std::os::unix::fs::symlink(&other, &unrelated).unwrap();
-
-        let targets: HashSet<PathBuf> = [std::fs::canonicalize(&original).unwrap()].into();
-        assert!(is_alias_of(&alias, &targets));
-        assert!(!is_alias_of(&original, &targets));
-        assert!(!is_alias_of(&copy, &targets));
-        assert!(!is_alias_of(&unrelated, &targets));
-
-        let _ = std::fs::remove_dir_all(&tmp);
+    fn font() -> Vec<u8> {
+        let path = std::env::var("ZFM_TEST_FONT").unwrap_or(r"C:\Windows\Fonts\arial.ttf".into());
+        fs::read(path).expect("Set ZFM_TEST_FONT to a local TrueType font")
     }
 
     #[test]
-    fn trash_folders_are_left_out_of_a_scan() {
-        let tmp = std::env::temp_dir().join(format!("zfm-scan-trash-{}", std::process::id()));
-        let private = tmp.join("data/Trash");
-        for dir in ["sub", ".Trash-1000/files", "$RECYCLE.BIN/S-1", "#recycle", "data/Trash"] {
-            std::fs::create_dir_all(tmp.join(dir)).unwrap();
-            std::fs::write(tmp.join(dir).join("A.ttf"), b"font").unwrap();
+    fn online_only_fonts_are_counted_and_never_opened() {
+        let dir = std::env::temp_dir().join(format!("tc-away-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(dir.join("Not here")).unwrap();
+        for name in ["Here.ttf", "Away.otf", "Away.pdf", "Blocked.ttf"] {
+            fs::write(dir.join(name), b"x").unwrap();
         }
-        std::os::unix::fs::symlink(&tmp, tmp.join("sub/loop")).unwrap();
-        let found = |root: &Path| -> Vec<PathBuf> {
-            font_files(root, std::slice::from_ref(&private), || true).into_iter().map(|e| e.into_path()).collect()
+        let check = |p: &Path| match p.to_string_lossy() {
+            s if s.contains("Away") || s.contains("Not here") => Err(local::NOT_HERE.into()),
+            s if s.contains("Blocked") => Err("Links and junctions are skipped.".to_string()),
+            _ => Ok(()),
         };
-        assert_eq!(found(&tmp), [tmp.join("sub/A.ttf")]);
-        assert_eq!(found(&tmp.join("#recycle")), [tmp.join("#recycle/A.ttf")]);
-        assert!(font_files(&tmp, &[], || false).is_empty());
-        let _ = std::fs::remove_dir_all(&tmp);
+        let mut away = vec![];
+        let found = look(&dir, true, check, &mut away);
+        away.sort();
+        assert_eq!(found.files, [dir.join("Here.ttf")]);
+        let names = ["Away.otf", "Not here"].map(|n| dir.join(n).to_string_lossy().into_owned());
+        assert_eq!(away, names);
+        // Nobody can do anything about the folders of Windows itself.
+        away.clear();
+        look(&dir, false, check, &mut away);
+        assert!(away.is_empty());
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]
-    fn a_new_scan_replaces_the_running_one() {
-        let first = next_turn();
-        assert!(is_current(first));
-        let second = next_turn();
-        assert!(!is_current(first));
-        assert!(is_current(second));
-    }
+    fn a_rescan_opens_only_files_that_changed() {
+        let dir = std::env::temp_dir().join(format!("tc-scan-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let mut files = vec![];
+        for n in 0..60u8 {
+            let path = dir.join(format!("{n}.ttf"));
+            let mut bytes = font();
+            bytes.extend([n; 8]);
+            fs::write(&path, bytes).unwrap();
+            files.push((path, FontSource::User));
+        }
+        let cache = Cache::new(dir.join("scan-cache.json"));
+        let calls = Mutex::new(vec![]);
+        let read = |cache: &Cache, files: &[(PathBuf, FontSource)], deep| {
+            read_all(files, cache, deep, &|done, total| {
+                calls.lock().unwrap().push((done, total))
+            })
+        };
+        let first = read(&cache, &files, false);
+        assert_eq!(first.len(), 60);
+        assert!(calls.lock().unwrap().contains(&(60, 60)));
+        assert!(first
+            .windows(2)
+            .all(|w| w[0].content_hash != w[1].content_hash));
 
-    #[test]
-    fn links_to_watched_fonts_are_not_listed_twice() {
-        let tmp = std::env::temp_dir().join(format!("zfm-watched-alias-{}", std::process::id()));
-        let fonts = tmp.join("fonts");
-        let watched = tmp.join("watched");
-        std::fs::create_dir_all(&fonts).unwrap();
-        std::fs::create_dir_all(&watched).unwrap();
-        let font = watched.join("A.ttf");
-        let other = tmp.join("B.ttf");
-        std::fs::write(&font, b"font").unwrap();
-        std::fs::write(&other, b"font").unwrap();
-        std::os::unix::fs::symlink(&font, fonts.join("A.ttf")).unwrap();
-        std::os::unix::fs::symlink(&other, fonts.join("B.ttf")).unwrap();
-        std::fs::create_dir_all(fonts.join("sub")).unwrap();
-        std::os::unix::fs::symlink(&font, fonts.join("sub/A.ttf")).unwrap();
-        let roots = [std::fs::canonicalize(&watched).unwrap()];
-
-        assert!(is_watched_alias(&fonts.join("A.ttf"), &fonts, &roots));
-        assert!(!is_watched_alias(&fonts.join("B.ttf"), &fonts, &roots));
-        assert!(!is_watched_alias(&fonts.join("sub/A.ttf"), &fonts, &roots));
-        assert!(!is_watched_alias(&font, &fonts, &roots));
-
-        let _ = std::fs::remove_dir_all(&tmp);
+        // Swap the contents but keep the size and date. A quick scan trusts
+        // them, which proves that it did not open the file. A deep one looks.
+        let victim = &files[7].0;
+        let when = fs::metadata(victim).unwrap().modified().unwrap();
+        let replace = |tail: u8, at: SystemTime| {
+            let mut bytes = font();
+            bytes.extend([tail; 8]);
+            fs::write(victim, bytes).unwrap();
+            fs::OpenOptions::new()
+                .write(true)
+                .open(victim)
+                .unwrap()
+                .set_modified(at)
+                .unwrap();
+        };
+        replace(200, when);
+        assert_eq!(
+            read(&cache, &files, false)[7].content_hash,
+            first[7].content_hash
+        );
+        // The same holds in a new session, from the file on disk.
+        let reopened = Cache::new(dir.join("scan-cache.json"));
+        assert_eq!(
+            read(&reopened, &files, false)[7].content_hash,
+            first[7].content_hash
+        );
+        let deep = read(&reopened, &files, true);
+        assert_ne!(deep[7].content_hash, first[7].content_hash);
+        // A new date is enough to look again. Removed files are forgotten.
+        replace(201, when + Duration::from_secs(5));
+        let after = read(&reopened, &files, false);
+        assert_ne!(after[7].content_hash, deep[7].content_hash);
+        fs::remove_file(&files[0].0).unwrap();
+        assert_eq!(read(&reopened, &files, false).len(), 59);
+        // The same file can belong to Windows in one scan and to you in another.
+        files[1].1 = FontSource::System;
+        let faces = read(&reopened, &files, false);
+        assert!(faces[0].source == FontSource::System && faces[1].source == FontSource::User);
+        // The revision tells whether there is anything new to show.
+        let result = |fonts: &[FontFace], folder: &str| ScanResult {
+            fonts: fonts.to_vec(),
+            folders: vec![folder.into()],
+            away: vec![],
+        };
+        let first = result(&faces, "D:\\Fonts").revision();
+        assert_eq!(first, result(&faces, "D:\\Fonts").revision());
+        assert_ne!(first, result(&faces, "D:\\Fonts\\New").revision());
+        let mut on = faces.clone();
+        on[0].active = !on[0].active;
+        assert_ne!(first, result(&on, "D:\\Fonts").revision());
+        assert_ne!(first, result(&faces[1..], "D:\\Fonts").revision());
+        let mut waiting = result(&faces, "D:\\Fonts");
+        waiting.away.push("D:\\Fonts\\Online.ttf".into());
+        assert_ne!(first, waiting.revision());
+        // A damaged cache costs time, never fonts.
+        fs::write(dir.join("scan-cache.json"), b"{").unwrap();
+        let fresh = Cache::new(dir.join("scan-cache.json"));
+        assert_eq!(read(&fresh, &files, false).len(), 59);
+        fs::remove_dir_all(dir).unwrap();
     }
 }

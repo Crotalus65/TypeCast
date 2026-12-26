@@ -1,0 +1,1 @@
+Keep this marker beside TypeCast.exe to store preferences and library information in the adjacent data folder.

@@ -1,61 +1,66 @@
-import type { FontFace } from "../src/lib/ipc.ts";
+import { createHash } from "node:crypto";
+import type { SyncStatus } from "../src/lib/ipc.ts";
+import type { Face } from "../src/lib/library.ts";
 
-const STYLES: [string, string, number, boolean][] = [
-  ["ExtraLight", "ExtraLight", 200, false],
-  ["ExtraLight Italic", "ExtraLightIt", 200, true],
-  ["Light", "Light", 300, false],
-  ["Light Italic", "LightIt", 300, true],
-  ["Regular", "Regular", 400, false],
-  ["Italic", "It", 400, true],
-  ["Semibold", "Semibold", 600, false],
-  ["Semibold Italic", "SemiboldIt", 600, true],
-  ["Bold", "Bold", 700, false],
-  ["Bold Italic", "BoldIt", 700, true],
-  ["Black", "Black", 900, false],
-  ["Black Italic", "BlackIt", 900, true],
-];
+export const sha = (seed: string) => createHash("sha256").update(seed).digest("hex");
 
-export const TEXT = "Source Serif 4";
-export const DISPLAY = "Source Serif 4 Display";
-
-function family(name: string, psPrefix: string): FontFace[] {
-  return STYLES.map(([style, psStyle, weight, italic]) => {
-    const path = `/fonts/OTF/${psPrefix}-${psStyle}.otf`;
-    return {
-      id: `${path}#0`,
-      path,
-      previewPath: null,
-      faceIndex: 0,
-      family: name,
-      style,
-      postscriptName: `${psPrefix}-${psStyle}`,
-      foundry: null,
-      license: null,
-      licenseUrl: null,
-      format: "otf",
-      isVariable: false,
-      axes: [],
-      weight,
-      italic,
-      monospaced: false,
-      classification: "serif",
-      scripts: [],
-      features: [],
-      glyphCount: 0,
-      fileSize: 0,
-      createdAt: null,
-      source: "user",
-      installable: true,
-      deactivatable: true,
-      active: false,
-    };
+/** A desktop font in your own folders that is off, unless told otherwise. */
+export function face(path: string, over: Partial<Face> = {}): Face {
+  const { faceIndex = 0, style = "Regular" } = over;
+  return {
+    id: `${path}#${faceIndex}`,
+    path,
+    previewPath: null,
+    contentHash: sha(path),
+    syncedSource: null,
+    faceIndex,
+    family: "Roman",
+    style,
+    postscriptName: null,
+    foundry: null,
+    format: "ttf",
+    isVariable: false,
+    axes: [],
+    weight: 400,
+    italic: /italic/i.test(style),
+    monospaced: false,
+    classification: "serif",
+    scripts: [],
+    features: [],
+    glyphCount: 0,
+    fileSize: 1000,
+    source: "user",
+    installable: true,
+    active: false,
+    on: "off",
+    synced: [],
+    ...over,
+  };
+}
+export const variable = (path: string, over: Partial<Face> = {}) =>
+  face(path, {
+    style: "Thin",
+    weight: 100,
+    isVariable: true,
+    axes: [{ tag: "wght", min: 100, default: 100, max: 900 }],
+    ...over,
   });
-}
 
-export function library(): FontFace[] {
-  return [...family(TEXT, "SourceSerif4"), ...family(DISPLAY, "SourceSerif4Display")];
+export const ROOT = "C:\\Sync\\Fonts";
+/** The synced folder with these files in it: relative path to contents. */
+export function status(files: Record<string, string>, kind = "active"): SyncStatus {
+  return {
+    path: ROOT,
+    running: false,
+    lastSync: 1,
+    problems: [],
+    folders: [],
+    entries: Object.entries(files).map(([relative, contentHash]) => ({
+      relative,
+      contentHash,
+      copyPath: `C:\\Windows copies\\${contentHash}.ttf`,
+      kind,
+      message: null,
+    })),
+  };
 }
-
-export const of = (faces: FontFace[], name: string) => faces.filter((f) => f.family === name);
-export const pathsOf = (faces: FontFace[]) => new Set(faces.map((f) => f.path));
-export const need = (name: string, installed = false) => ({ name, installed });

@@ -47,12 +47,10 @@ export function useInkPadding(
   text: string,
   size: number,
   lineHeight: number,
-  italic = false,
-  weight?: number,
 ): CSSProperties | undefined {
   return useMemo(() => {
     if (!fontFamily || !text) return undefined;
-    const font = `${italic ? "italic " : ""}${weight ?? 400} ${size}px "${fontFamily}"`;
+    const font = `${size}px "${fontFamily}"`;
     const key = `${font}|${lineHeight}|${text}`;
     if (cache.has(key)) return cache.get(key);
     const metrics = measure(font, text);
@@ -70,5 +68,5 @@ export function useInkPadding(
     if (cache.size >= MAX_CACHED) cache.clear();
     cache.set(key, style);
     return style;
-  }, [fontFamily, text, size, lineHeight, italic, weight]);
+  }, [fontFamily, text, size, lineHeight]);
 }

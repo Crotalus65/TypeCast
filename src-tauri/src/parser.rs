@@ -59,9 +59,11 @@ fn script_coverage(face: &ttf_parser::Face) -> Vec<String> {
     SCRIPT_PROBES
         .iter()
         .filter(|(_, probes)| {
-            probes
-                .iter()
-                .all(|&cp| char::from_u32(cp).and_then(|c| face.glyph_index(c)).is_some())
+            probes.iter().all(|&cp| {
+                char::from_u32(cp)
+                    .and_then(|c| face.glyph_index(c))
+                    .is_some()
+            })
         })
         .map(|(name, _)| (*name).to_string())
         .collect()
@@ -148,7 +150,6 @@ fn parse_face(
     path: &Path,
     format: FontFormat,
     file_size: u64,
-    created_at: Option<u64>,
     source: FontSource,
 ) -> Option<FontFace> {
     let face = ttf_parser::Face::parse(data, index).ok()?;
@@ -162,8 +163,6 @@ fn parse_face(
     let postscript_name = name_string(&face, ttf_parser::name_id::POST_SCRIPT_NAME);
     let foundry = name_string(&face, ttf_parser::name_id::MANUFACTURER)
         .or_else(|| name_string(&face, ttf_parser::name_id::DESIGNER));
-    let license = name_string(&face, ttf_parser::name_id::LICENSE);
-    let license_url = name_string(&face, ttf_parser::name_id::LICENSE_URL);
 
     let axes: Vec<VariationAxis> = face
         .variation_axes()
@@ -184,13 +183,13 @@ fn parse_face(
         id: format!("{}#{}", path_str, index),
         path: path_str,
         preview_path: None,
+        content_hash: String::new(),
+        synced_source: None,
         face_index: index,
         family,
         style,
         postscript_name,
         foundry,
-        license,
-        license_url,
         format,
         is_variable: face.is_variable(),
         axes,
@@ -202,10 +201,8 @@ fn parse_face(
         features,
         glyph_count: face.number_of_glyphs(),
         file_size,
-        created_at,
         source,
         installable: installable(format),
-        deactivatable: crate::activation::can_deactivate(source) && installable(format),
         active: true,
     })
 }
@@ -220,8 +217,23 @@ pub fn is_web_format(format: FontFormat) -> bool {
     matches!(format, FontFormat::Woff | FontFormat::Woff2)
 }
 
+/// Windows does not accept web fonts as desktop fonts.
 pub fn installable(format: FontFormat) -> bool {
-    !(is_web_format(format) && cfg!(any(target_os = "windows", target_os = "macos")))
+    !is_web_format(format)
+}
+#[derive(serde::Serialize)]
+pub struct License {
+    pub text: Option<String>,
+    pub url: Option<String>,
+}
+// Licenses can be long and are read one at a time, so scans leave them out.
+pub fn license(path: &Path, index: u32) -> Result<License, String> {
+    let data = read_sfnt(path)?;
+    let face = ttf_parser::Face::parse(&data, index).map_err(|e| e.to_string())?;
+    Ok(License {
+        text: name_string(&face, ttf_parser::name_id::LICENSE),
+        url: name_string(&face, ttf_parser::name_id::LICENSE_URL),
+    })
 }
 
 pub fn is_web_path(path: &Path) -> bool {
@@ -239,24 +251,28 @@ pub fn to_sfnt(data: Vec<u8>) -> Option<Vec<u8>> {
 }
 
 pub fn read_sfnt(path: &Path) -> Result<Vec<u8>, String> {
+    crate::local::check(path)?;
     let data = fs::read(path).map_err(|e| e.to_string())?;
     to_sfnt(data).ok_or_else(|| format!("couldn't decode this web font: {}", path.display()))
 }
 
-fn created_millis(path: &Path) -> Option<u64> {
-    let created = fs::metadata(path).and_then(|m| m.created()).ok()?;
-    let millis = created.duration_since(std::time::UNIX_EPOCH).ok()?.as_millis() as u64;
-    (millis > 0).then_some(millis)
+pub fn parse_font_file(path: &Path, source: FontSource) -> Vec<FontFace> {
+    if crate::local::check(path).is_err() {
+        return vec![];
+    }
+    fs::read(path).map_or_else(|_| vec![], |raw| parse_bytes(raw, path, source))
 }
 
-pub fn parse_font_file(path: &Path, source: FontSource) -> Vec<FontFace> {
-    let Ok(raw) = fs::read(path) else {
-        return Vec::new();
-    };
+pub fn parse_bytes(raw: Vec<u8>, path: &Path, source: FontSource) -> Vec<FontFace> {
+    // Fingerprint the original bytes once, before any web font conversion.
+    let content_hash = crate::sync_core::digest(&raw);
     let file_size = raw.len() as u64;
-    let created_at = created_millis(path);
     let format = detect_format(&raw, path);
-    let decoded = if is_web_format(format) { to_sfnt(raw) } else { Some(raw) };
+    let decoded = if is_web_format(format) {
+        to_sfnt(raw)
+    } else {
+        Some(raw)
+    };
 
     let Some(data) = decoded else {
         let path_str = path.to_string_lossy().into_owned();
@@ -264,13 +280,13 @@ pub fn parse_font_file(path: &Path, source: FontSource) -> Vec<FontFace> {
             id: format!("{}#0", path_str),
             path: path_str,
             preview_path: None,
+            content_hash,
+            synced_source: None,
             face_index: 0,
             family: fallback_family(path),
             style: "Regular".to_string(),
             postscript_name: None,
             foundry: None,
-            license: None,
-            license_url: None,
             format,
             is_variable: false,
             axes: Vec::new(),
@@ -282,17 +298,19 @@ pub fn parse_font_file(path: &Path, source: FontSource) -> Vec<FontFace> {
             features: Vec::new(),
             glyph_count: 0,
             file_size,
-            created_at,
             source,
             installable: installable(format),
-            deactivatable: crate::activation::can_deactivate(source) && installable(format),
             active: true,
         }];
     };
 
     let count = ttf_parser::fonts_in_collection(&data).unwrap_or(1);
     (0..count)
-        .filter_map(|i| parse_face(&data, i, path, format, file_size, created_at, source))
+        .filter_map(|i| parse_face(&data, i, path, format, file_size, source))
+        .map(|mut face| {
+            face.content_hash = content_hash.clone();
+            face
+        })
         .collect()
 }
 
@@ -300,44 +318,20 @@ pub fn parse_font_file(path: &Path, source: FontSource) -> Vec<FontFace> {
 mod tests {
     use super::*;
 
-    fn system_font() -> Option<std::path::PathBuf> {
-        walkdir::WalkDir::new("/usr/share/fonts")
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .map(|e| e.into_path())
-            .find(|p| {
-                p.extension()
-                    .and_then(|e| e.to_str())
-                    .is_some_and(|e| e.eq_ignore_ascii_case("ttf") || e.eq_ignore_ascii_case("otf"))
-            })
+    fn sample() -> std::path::PathBuf {
+        std::env::var("ZFM_TEST_FONT")
+            .unwrap_or(r"C:\Windows\Fonts\arial.ttf".into())
+            .into()
     }
 
     #[test]
-    fn parses_a_real_system_font() {
-        let Some(path) = system_font() else { return };
-        let faces = parse_font_file(&path, FontSource::System);
-        assert!(!faces.is_empty(), "no faces parsed from {path:?}");
+    fn parses_a_real_font() {
+        let faces = parse_font_file(&sample(), FontSource::System);
+        assert!(!faces.is_empty());
         let f = &faces[0];
         assert!(!f.family.is_empty());
         assert!(f.file_size > 0);
-    }
-
-    #[test]
-    fn faces_carry_the_creation_time_of_their_file() {
-        let Some(font) = system_font() else { return };
-        let ext = font.extension().unwrap().to_string_lossy().into_owned();
-        let copy = std::env::temp_dir().join(format!("zfm-created-{}.{ext}", std::process::id()));
-        let before = std::time::SystemTime::now() - std::time::Duration::from_secs(5);
-        fs::write(&copy, fs::read(&font).unwrap()).unwrap();
-        let supported = fs::metadata(&copy).unwrap().created().is_ok();
-        let faces = parse_font_file(&copy, FontSource::User);
-        let _ = fs::remove_file(&copy);
-        let floor = before.duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as u64;
-        assert!(!faces.is_empty());
-        for face in faces {
-            assert_eq!(face.created_at.is_some(), supported);
-            assert!(face.created_at.is_none_or(|t| t >= floor));
-        }
+        assert!(license(&sample(), 0).is_ok());
     }
 
     fn wrap_as_woff1(ttf: &[u8]) -> Vec<u8> {
@@ -347,7 +341,12 @@ mod tests {
         let tables: Vec<(u32, u32, usize, usize)> = (0..num)
             .map(|i| {
                 let e = 12 + i * 16;
-                (be32(e), be32(e + 4), be32(e + 8) as usize, be32(e + 12) as usize)
+                (
+                    be32(e),
+                    be32(e + 4),
+                    be32(e + 8) as usize,
+                    be32(e + 12) as usize,
+                )
             })
             .collect();
         let pad = |n: usize| (n + 3) & !3;
@@ -381,14 +380,7 @@ mod tests {
 
     #[test]
     fn web_fonts_report_their_real_names() {
-        let Some(path) = walkdir::WalkDir::new("/usr/share/fonts")
-            .into_iter()
-            .filter_map(|e| e.ok())
-            .map(|e| e.into_path())
-            .find(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("ttf")))
-        else {
-            return;
-        };
+        let path = sample();
         let ttf = fs::read(&path).unwrap();
         if ttf_parser::fonts_in_collection(&ttf).is_some() {
             return;
@@ -405,9 +397,7 @@ mod tests {
         assert_eq!(web[0].style, original[0].style);
         assert_eq!(web[0].postscript_name, original[0].postscript_name);
         assert!(web[0].glyph_count > 0);
-        let desktop = cfg!(target_os = "linux");
-        assert_eq!(web[0].installable, desktop);
-        assert_eq!(web[0].deactivatable, desktop);
+        assert!(!web[0].installable);
         assert!(original[0].installable);
     }
 
@@ -418,7 +408,10 @@ mod tests {
         let faces = parse_font_file(&tmp, FontSource::User);
         let _ = fs::remove_file(&tmp);
         assert_eq!(faces.len(), 1);
-        assert_eq!(faces[0].family, format!("zfm-broken-{}", std::process::id()));
+        assert_eq!(
+            faces[0].family,
+            format!("zfm-broken-{}", std::process::id())
+        );
         assert_eq!(faces[0].format, FontFormat::Woff2);
     }
 

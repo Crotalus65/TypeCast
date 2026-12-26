@@ -1,118 +1,87 @@
-import { convertFileSrc } from "@tauri-apps/api/core";
 import { useVirtualizer } from "@tanstack/react-virtual";
-import { useEffect, useRef } from "react";
-import { PillToggle } from "../design/primitives/PillToggle";
-import { formatBytes } from "../lib/fontLoader";
-import { useFontStore, type Family } from "../state/fontStore";
-import { FormatBadge } from "./FamilyCard";
-import { SelectAllBox, SelectBox } from "./SelectBox";
-import { buildFamilyMenu } from "../lib/menus";
-import { openContextMenu } from "../design/primitives/ContextMenu";
-import { useT } from "../lib/i18n";
-import { useInstalledTitle } from "../lib/useInstalledTitle";
+import { memo, useRef } from "react";
+import { openMenu } from "../design/primitives/ContextMenu";
+import type { Family } from "../lib/library";
+import { familyMenu } from "../lib/menus";
+import { isPicked } from "../lib/selection";
+import { bytes, number } from "../lib/text";
+import { useFontStore } from "../state/fontStore";
+import { ClashIcon, FormatBadge, OnSwitch } from "./FamilyCard";
+import { SampleButton } from "./SampleButton";
+import { SelectBox } from "./SelectBox";
+import { TagDots } from "./Tags";
+import { useCurrentRow } from "./useCurrentRow";
+
+const HEIGHT = 40;
+
+const Row = memo(function Row({ family }: { family: Family }) {
+  const picked = useFontStore((s) => isPicked(s.selection, family));
+  const opened = useFontStore((s) => s.opened === family.name);
+  return (
+    <div
+      className={`list-row${picked ? " is-picked" : ""}${opened ? " is-open" : ""}`}
+      data-family={family.name}
+      tabIndex={0}
+      aria-label={family.name}
+      onClick={(e) => {
+        const s = useFontStore.getState();
+        if (e.ctrlKey || e.metaKey || e.shiftKey) s.tick(family.name, e.shiftKey);
+        else s.open(family.name);
+      }}
+      onMouseDown={(e) => e.shiftKey && e.preventDefault()}
+      onKeyDown={(e) => {
+        if (e.target !== e.currentTarget || e.key !== "Enter") return;
+        e.preventDefault();
+        useFontStore.getState().open(family.name);
+      }}
+      onContextMenu={(e) => openMenu(e, familyMenu(family))}
+    >
+      <SelectBox family={family} />
+      <span className="list-name">
+        <span>{family.name}</span>
+        <TagDots family={family} />
+        <ClashIcon family={family} />
+        <SampleButton family={family} />
+      </span>
+      <span className="tabular list-styles">{family.styles.length > 1 && number(family.styles.length)}</span>
+      <span>
+        <FormatBadge family={family} />
+      </span>
+      <span className="tabular">{bytes(family.totalSize)}</span>
+      <span className="list-on">
+        <OnSwitch family={family} />
+      </span>
+    </div>
+  );
+});
 
 export function FontList({ families }: { families: Family[] }) {
-  const t = useT();
-  const installedTitle = useInstalledTitle();
-  const parentRef = useRef<HTMLDivElement>(null);
-  const setFamilyActive = useFontStore((s) => s.setFamilyActive);
-  const selectWith = useFontStore((s) => s.selectWith);
-  const selection = useFontStore((s) => s.selection);
-
-  const virtualizer = useVirtualizer({
+  const scroller = useRef<HTMLDivElement>(null);
+  const rows = useVirtualizer({
     count: families.length,
-    getScrollElement: () => parentRef.current,
-    estimateSize: () => 40,
-    overscan: 20,
+    getScrollElement: () => scroller.current,
+    estimateSize: () => HEIGHT,
+    overscan: 15,
     getItemKey: (i) => families[i].name,
   });
-
-  const selectedFamily = useFontStore((s) => s.selectedFamily);
-  const covers = useFontStore((s) => s.covers);
-  useEffect(() => {
-    if (!selectedFamily) return;
-    const idx = families.findIndex((f) => f.name === selectedFamily);
-    if (idx >= 0) virtualizer.scrollToIndex(idx, { align: "auto" });
-  }, [selectedFamily]);
-
+  useCurrentRow(rows, scroller, families);
   return (
-    <div className="list-wrap">
-      <div className="list-header">
-        <span className="col-select">
-          <SelectAllBox names={families.map((f) => f.name)} />
-        </span>
-        <span>{t("list.family")}</span>
-        <span className="col-styles">{t("list.styles")}</span>
-        <span className="col-format">{t("list.format")}</span>
-        <span className="col-size">{t("list.size")}</span>
-        <span className="col-status">{t("list.active")}</span>
+    <div className="list">
+      <div className="list-row list-header">
+        <span />
+        <span>Font</span>
+        <span>Styles</span>
+        <span>Format</span>
+        <span>Size</span>
+        <span className="list-on">On</span>
       </div>
-      <div ref={parentRef} className="list-scroll">
-        <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
-          {virtualizer.getVirtualItems().map((item) => {
-            const fam = families[item.index];
-            return (
-              <button
-                key={item.key}
-                data-family={fam.name}
-                title={installedTitle(fam.installedAt)}
-                className={`list-row ${
-                  selection.includes(fam.name) ? "row-selected" : ""
-                }`}
-                style={{
-                  position: "absolute",
-                  top: 0,
-                  left: 0,
-                  width: "100%",
-                  height: 40,
-                  transform: `translateY(${item.start}px)`,
-                }}
-                onClick={(e) => {
-                  const st = useFontStore.getState();
-
-                  if (st.comparePicking) {
-                    st.togglePick(fam.name);
-                    return;
-                  }
-                  const mode =
-                    e.ctrlKey || e.metaKey ? "toggle" : e.shiftKey ? "range" : "single";
-                  selectWith(fam.name, mode, st.visibleOrder);
-                }}
-                onContextMenu={(e) => openContextMenu(e, buildFamilyMenu(fam))}
-              >
-                <span className="col-select">
-                  <SelectBox family={fam.name} />
-                </span>
-                <span className="row-name">
-                  {covers[fam.name] && (
-                    <img
-                      className="row-cover-thumb"
-                      src={convertFileSrc(covers[fam.name])}
-                      alt=""
-                      draggable={false}
-                      loading="lazy"
-                      onError={(e) => (e.currentTarget.style.display = "none")}
-                    />
-                  )}
-                  {fam.name}
-                </span>
-                <span className="col-styles tabular">{fam.styleCount}</span>
-                <span className="col-format">
-                  <FormatBadge formats={fam.formats} isVariable={fam.isVariable} max={2} />
-                </span>
-                <span className="col-size tabular">{formatBytes(fam.totalSize)}</span>
-                <span className="col-status">
-                  <PillToggle
-                    on={fam.active}
-                    mixed={fam.partial}
-                    disabled={!fam.deactivatable}
-                    onChange={(on) => void setFamilyActive(fam.name, on)}
-                    label={t(fam.active ? "card.deactivate" : "card.activate", { name: fam.name })}
-                  />
-                </span>
-              </button>
-            );
-          })}
+      <div ref={scroller} className="list-scroll">
+        <div style={{ height: rows.getTotalSize(), position: "relative" }}>
+          {rows.getVirtualItems().map((row) => (
+            <div key={row.key} className="list-slot" style={{ transform: `translateY(${row.start}px)` }}>
+              <Row family={families[row.index]} />
+            </div>
+          ))}
         </div>
       </div>
     </div>

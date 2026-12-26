@@ -45,7 +45,8 @@ fn read_tables(data: &[u8], index: u32) -> Option<BTreeMap<Tag, &[u8]>> {
         let Some(tag) = data.get(entry..entry + 4) else {
             break;
         };
-        let (Some(offset), Some(length)) = (u32_at(data, entry + 8), u32_at(data, entry + 12)) else {
+        let (Some(offset), Some(length)) = (u32_at(data, entry + 8), u32_at(data, entry + 12))
+        else {
             break;
         };
         let offset = offset as usize;
@@ -144,6 +145,13 @@ fn fix_loca(raw: &[u8], long: bool, glyphs: usize, glyf_len: usize) -> Vec<u8> {
     out
 }
 
+/// What Windows has at 0x80 to 0x9F: quotes, dashes and a few letters.
+const ANSI: [u32; 32] = [
+    0x20AC, 0, 0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039,
+    0x0152, 0, 0x017D, 0, 0, 0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC,
+    0x2122, 0x0161, 0x203A, 0x0153, 0, 0x017E, 0x0178,
+];
+
 fn collect_mappings(raw: &[u8]) -> BTreeMap<u32, u16> {
     use ttf_parser::PlatformId;
 
@@ -169,9 +177,19 @@ fn collect_mappings(raw: &[u8]) -> BTreeMap<u32, u16> {
                 }
                 continue;
             }
-            pairs.entry(cp).or_insert(glyph.0);
-            if symbol && (0xF000..=0xF0FF).contains(&cp) {
-                pairs.entry(cp - 0xF000).or_insert(glyph.0);
+            if !(0x80..0xA0).contains(&cp) {
+                pairs.entry(cp).or_insert(glyph.0);
+            }
+            // The oldest fonts have the bare byte, without the 0xF000.
+            let byte = cp.checked_sub(0xF000).unwrap_or(cp);
+            if symbol && byte <= 0xFF {
+                let letter = match byte {
+                    0x80..=0x9F => ANSI[byte as usize - 0x80],
+                    _ => byte,
+                };
+                if letter != 0 {
+                    pairs.entry(letter).or_insert(glyph.0);
+                }
             }
         }
     }
@@ -223,14 +241,19 @@ fn build_post(raw: Option<&&[u8]>) -> Vec<u8> {
 
 fn build_name() -> Vec<u8> {
     const RECORDS: [(u16, &str); 4] = [
-        (1, "ZFontManager Preview"),
+        (1, "TypeCast Preview"),
         (2, "Regular"),
-        (4, "ZFontManager Preview"),
-        (6, "ZFontManager-Preview"),
+        (4, "TypeCast Preview"),
+        (6, "TypeCast-Preview"),
     ];
     let encoded: Vec<(u16, Vec<u8>)> = RECORDS
         .iter()
-        .map(|(id, text)| (*id, text.encode_utf16().flat_map(u16::to_be_bytes).collect()))
+        .map(|(id, text)| {
+            (
+                *id,
+                text.encode_utf16().flat_map(u16::to_be_bytes).collect(),
+            )
+        })
         .collect();
     let storage_at = 6 + 12 * encoded.len();
     let mut out = Vec::new();
@@ -319,6 +342,67 @@ fn assemble(tables: BTreeMap<Tag, Vec<u8>>, flavour: [u8; 4]) -> Vec<u8> {
     out
 }
 
+// Preserve every shaping and variation table when extracting one TTC/OTC
+// face. Only table offsets, the checksum and an invalidated signature change.
+pub fn standalone(data: &[u8], index: u32) -> Option<Vec<u8>> {
+    if index >= ttf_parser::fonts_in_collection(data)? {
+        return None;
+    }
+    copy(read_tables(data, index)?, data.len(), None)
+}
+
+/// Many fonts of the 1990s have the "symbol" encoding, with their characters
+/// at U+F020 to U+F0FF. Windows programs look for quotes and dashes there as
+/// well, a browser only for plain letters. This is the same font with a table
+/// that has them all, or nothing if it isn't such a font.
+pub fn from_symbol(data: &[u8]) -> Option<Vec<u8>> {
+    use ttf_parser::PlatformId;
+
+    if !matches!(data.get(..4)?, [0, 1, 0, 0] | b"OTTO" | b"true") {
+        return None;
+    }
+    let raw = read_tables(data, 0)?;
+    let cmap = raw.get(b"cmap")?;
+    ttf_parser::cmap::Table::parse(cmap)?
+        .subtables
+        .into_iter()
+        .find(|s| s.platform_id == PlatformId::Windows && s.encoding_id == 0)?;
+    let cmap = build_cmap(&collect_mappings(cmap), u16_at(raw.get(b"maxp")?, 4)?);
+    copy(raw, data.len(), Some(cmap))
+}
+
+/// The font as a browser can read it. Most need no change.
+pub fn readable(data: Vec<u8>) -> Vec<u8> {
+    from_symbol(&data).unwrap_or(data)
+}
+
+fn copy(raw: BTreeMap<Tag, &[u8]>, limit: usize, cmap: Option<Vec<u8>>) -> Option<Vec<u8>> {
+    if raw.len() > 4095 || raw.get(b"head")?.len() < 12 {
+        return None;
+    }
+    let size = raw
+        .values()
+        .try_fold(0usize, |n, t| n.checked_add(t.len()))?;
+    if size > limit {
+        return None;
+    }
+    let flavor = if raw.contains_key(b"CFF ") || raw.contains_key(b"CFF2") {
+        *b"OTTO"
+    } else {
+        [0, 1, 0, 0]
+    };
+    let mut out: BTreeMap<_, _> = raw
+        .into_iter()
+        .filter(|(tag, _)| tag != b"DSIG")
+        .map(|(tag, v)| (tag, v.to_vec()))
+        .collect();
+    if let Some(cmap) = cmap {
+        out.insert(*b"cmap", cmap);
+    }
+    put_u32(out.get_mut(b"head")?, 8, 0);
+    Some(assemble(out, flavor))
+}
+
 pub fn rebuild(data: &[u8], index: u32) -> Option<Vec<u8>> {
     let raw = read_tables(data, index)?;
     let glyf = raw.get(b"glyf");
@@ -348,7 +432,10 @@ pub fn rebuild(data: &[u8], index: u32) -> Option<Vec<u8>> {
 
     let head = fix_head(raw_head, i16::from(long_loca))?;
     let hhea = fix_hhea(raw_hhea, metrics)?;
-    let pairs = raw.get(b"cmap").map(|c| collect_mappings(c)).unwrap_or_default();
+    let pairs = raw
+        .get(b"cmap")
+        .map(|c| collect_mappings(c))
+        .unwrap_or_default();
     if pairs.is_empty() {
         return None;
     }
@@ -374,12 +461,22 @@ pub fn rebuild(data: &[u8], index: u32) -> Option<Vec<u8>> {
     out.insert(*b"head", head);
     out.insert(*b"hhea", hhea);
     let widest = u16_at(raw_hhea, 10).filter(|w| *w > 0).unwrap_or(1000);
-    out.insert(*b"hmtx", fix_hmtx(raw_hmtx, usize::from(metrics), count, widest));
-    out.insert(*b"maxp", fix_maxp(raw.get(b"maxp")?, outlines_in_glyf, glyphs));
+    out.insert(
+        *b"hmtx",
+        fix_hmtx(raw_hmtx, usize::from(metrics), count, widest),
+    );
+    out.insert(
+        *b"maxp",
+        fix_maxp(raw.get(b"maxp")?, outlines_in_glyf, glyphs),
+    );
     out.insert(*b"name", build_name());
     out.insert(*b"post", build_post(raw.get(b"post")));
 
-    let flavour = if outlines_in_glyf { [0, 1, 0, 0] } else { *b"OTTO" };
+    let flavour = if outlines_in_glyf {
+        [0, 1, 0, 0]
+    } else {
+        *b"OTTO"
+    };
     Some(assemble(out, flavour))
 }
 
@@ -391,7 +488,9 @@ mod tests {
         let Some(tables) = read_tables(data, 0) else {
             return false;
         };
-        [b"glyf", b"OS/2", b"post"].iter().all(|tag| tables.contains_key(*tag))
+        [b"glyf", b"OS/2", b"post"]
+            .iter()
+            .all(|tag| tables.contains_key(*tag))
             && ttf_parser::Face::parse(data, 0).is_ok_and(|face| face.glyph_index('A').is_some())
     }
 
@@ -399,7 +498,11 @@ mod tests {
         walkdir::WalkDir::new("/usr/share/fonts")
             .into_iter()
             .filter_map(Result::ok)
-            .filter(|e| e.path().extension().is_some_and(|x| x.eq_ignore_ascii_case("ttf")))
+            .filter(|e| {
+                e.path()
+                    .extension()
+                    .is_some_and(|x| x.eq_ignore_ascii_case("ttf"))
+            })
             .filter_map(|e| std::fs::read(e.path()).ok())
             .find(|data| has_outlines_and_text(data))
     }
@@ -485,7 +588,10 @@ mod tests {
         }
         let fixed = fix_loca(&raw, true, 4, 40);
         let read = |i: usize| u32_at(&fixed, 4 * i).unwrap();
-        assert_eq!((read(0), read(1), read(2), read(3), read(4)), (0, 10, 10, 20, 30));
+        assert_eq!(
+            (read(0), read(1), read(2), read(3), read(4)),
+            (0, 10, 10, 20, 30)
+        );
     }
 
     #[test]
@@ -500,6 +606,43 @@ mod tests {
         let pairs: BTreeMap<u32, u16> = [(65, 10), (66, 11), (67, 12), (90, 13)].into();
         let table = build_cmap(&pairs, 100);
         assert_eq!(u32_at(&table, 24), Some(2));
+    }
+
+    #[test]
+    fn letters_quotes_and_dashes_of_a_symbol_font_are_where_a_browser_looks() {
+        let Some(data) = system_ttf() else { return };
+        let before = ttf_parser::Face::parse(&data, 0).unwrap();
+        let glyph = |c| before.glyph_index(c).map_or(0, |g| g.0);
+        // As Windows 3.1 programs addressed them: one byte per character.
+        let (a, e, quote, dash) = (glyph('A'), glyph('é'), glyph('“'), glyph('—'));
+        assert!([a, e, quote, dash].iter().all(|g| *g != 0));
+        for base in [0xF000, 0] {
+            let bytes = [(0x41, a), (0x93, quote), (0x97, dash), (0xE9, e)];
+            let pairs = bytes.map(|(byte, glyph)| (base + byte, glyph)).into();
+            let mut cmap = build_cmap(&pairs, before.number_of_glyphs());
+            put_u16(&mut cmap, 6, 0); // encoding 0, "symbol"
+            let mut tables = owned(&data);
+            tables.insert(*b"cmap", cmap);
+            let old = pack(tables.clone());
+            assert!(ttf_parser::Face::parse(&old, 0)
+                .unwrap()
+                .glyph_index('A')
+                .is_none());
+
+            let new = readable(old);
+            let after = ttf_parser::Face::parse(&new, 0).unwrap();
+            for c in ['A', 'é', '“', '—'] {
+                assert_eq!(after.glyph_index(c), before.glyph_index(c), "{c}");
+            }
+            assert!(after.glyph_index('B').is_none() && after.glyph_index('\u{93}').is_none());
+            let kept = read_tables(&new, 0).unwrap();
+            for (tag, table) in &tables {
+                let same = !matches!(tag, b"cmap" | b"head" | b"DSIG");
+                assert!(!same || kept[tag] == &table[..], "{tag:?}");
+            }
+        }
+        assert_eq!(readable(data.clone()), data, "other fonts stay as they are");
+        assert_eq!(readable(b"wOF2 and so on".to_vec()), b"wOF2 and so on");
     }
 
     #[test]

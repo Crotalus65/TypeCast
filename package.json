@@ -1,18 +1,18 @@
 {
-  "name": "zfontmanager",
-  "description": "The free, open-source font manager for Linux, Windows and macOS",
+  "name": "typecast",
+  "description": "Local font manager for Windows",
   "author": "TheHolyOneZ (https://github.com/TheHolyOneZ)",
   "license": "GPL-3.0-only",
-  "homepage": "https://zsync.eu/zfontmanager/",
+  "homepage": "https://github.com/Crotalus65/TypeCast",
   "repository": {
     "type": "git",
-    "url": "https://github.com/TheHolyOneZ/ZFontManager.git"
+    "url": "https://github.com/Crotalus65/TypeCast.git"
   },
   "bugs": {
-    "url": "https://github.com/TheHolyOneZ/ZFontManager/issues"
+    "url": "https://github.com/Crotalus65/TypeCast/issues"
   },
   "private": true,
-  "version": "0.21.2",
+  "version": "0.27.1",
   "type": "module",
   "packageManager": "pnpm@10.33.0",
   "engines": {
@@ -23,20 +23,13 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "test": "node --test \"tests/**/*.test.ts\"",
-    "tauri": "tauri",
-    "i18n:check": "node check-locales.mjs"
+    "tauri": "tauri"
   },
   "dependencies": {
-    "@fontsource-variable/inter": "^5.2.8",
-    "@fontsource-variable/jetbrains-mono": "^5.2.8",
     "@tanstack/react-virtual": "^3.14.5",
     "@tauri-apps/api": "^2.12.3",
     "@tauri-apps/plugin-dialog": "^2.7.1",
-    "@tauri-apps/plugin-fs": "^2.5.1",
-    "@tauri-apps/plugin-opener": "^2",
-    "gsap": "^3.15.1",
     "lucide-react": "^1.24.0",
-    "motion": "^12.42.2",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
     "zustand": "^5.0.14"
@@ -48,5 +41,8 @@
     "@vitejs/plugin-react": "^4.6.0",
     "typescript": "~5.8.3",
     "vite": "^7.0.4"
-  }
+  },
+  "contributors": [
+    "Crotalus65 (https://github.com/Crotalus65)"
+  ]
 }

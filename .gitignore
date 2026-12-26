@@ -17,3 +17,5 @@ Thumbs.db
 /Info.md
 /release.txt
 /strip-comments.mjs
+
+tests/sync-core/target/

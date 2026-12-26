@@ -1,8 +1,8 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "ZFontManager",
-  "version": "0.21.2",
-  "identifier": "com.theholyonez.zfontmanager",
+  "productName": "TypeCast",
+  "version": "0.27.1",
+  "identifier": "local.typecast.desktop",
   "build": {
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://localhost:1420",
@@ -12,51 +12,37 @@
   "app": {
     "windows": [
       {
-        "title": "ZFontManager",
+        "title": "TypeCast",
         "width": 1280,
         "height": 820,
         "minWidth": 900,
         "minHeight": 600,
         "dragDropEnabled": true,
         "visible": false,
-        "decorations": false,
-        "label": "main"
+        "decorations": true,
+        "theme": "Light",
+        "label": "main",
+        "create": false,
+        "additionalBrowserArgs": "--disable-background-networking --disable-component-update --disable-sync --no-first-run --disable-default-apps --disable-features=msEdgeSidebarV2,msEdgeShoppingAssistant,msEdgeTranslate"
       }
     ],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: asset: http://asset.localhost https://asset.localhost; font-src 'self' asset: http://asset.localhost https://asset.localhost data:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost asset: http://asset.localhost https://asset.localhost",
-      "assetProtocol": {
-        "enable": true,
-        "scope": [
-          "/usr/share/fonts/**",
-          "$HOME/.local/share/fonts/**",
-          "$HOME/.fonts/**",
-          "$HOME/Library/Fonts/**",
-          "/Library/Fonts/**",
-          "/System/Library/Fonts/**",
-          "$HOME/AppData/Local/Microsoft/Windows/Fonts/**",
-          "C:/Windows/Fonts/**",
-          "$APPDATA/**",
-          "$LOCALDATA/**"
-        ]
-      }
+      "csp": "default-src 'self'; img-src 'self' data:; font-src 'self' data:; style-src 'self' 'unsafe-inline'; connect-src ipc: http://ipc.localhost https://ipc.localhost; object-src 'none'; frame-src 'none'; form-action 'none'; base-uri 'none'"
     }
   },
   "bundle": {
-    "active": true,
+    "active": false,
     "targets": "all",
-    "publisher": "TheHolyOneZ",
+    "publisher": "TypeCast",
     "copyright": "Copyright © 2026 TheHolyOneZ",
     "category": "Utility",
-    "homepage": "https://zsync.eu/zfontmanager/",
-    "shortDescription": "The free, open-source font manager for Linux, Windows and macOS.",
-    "longDescription": "ZFontManager by TheHolyOneZ — preview, tag, activate/deactivate, and install fonts across Linux, Windows and macOS from one clean native app. Free software under GPL-3.0.",
+    "shortDescription": "Local font manager for Windows",
+    "longDescription": "TypeCast · Portable local font manager for Windows based on ZFontManager.",
     "license": "GPL-3.0-only",
     "icon": [
       "icons/32x32.png",
       "icons/128x128.png",
       "icons/128x128@2x.png",
-      "icons/icon.icns",
       "icons/icon.ico"
     ]
   }

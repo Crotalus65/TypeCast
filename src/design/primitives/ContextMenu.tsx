@@ -1,205 +1,130 @@
-import { AnimatePresence, motion } from "motion/react";
-import { Check } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { ReactNode, MouseEvent as ReactMouseEvent } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent, type ReactNode } from "react";
 import { create } from "zustand";
-import { springSnappy } from "../springs";
 
 export type MenuItem =
+  | { kind: "separator" }
+  | { kind: "heading"; label: string }
   | {
-      kind?: "item";
+      kind?: undefined;
       label: string;
       icon?: ReactNode;
       danger?: boolean;
       disabled?: boolean;
       action: () => void;
-    }
-  | { kind: "separator" }
-  | { kind: "heading"; label: string }
-  | { kind: "check"; label: string; checked: boolean; action: () => void };
-
-interface MenuState {
-  open: boolean;
+    };
+interface Menu {
   x: number;
   y: number;
   items: MenuItem[];
-  show: (x: number, y: number, items: MenuItem[]) => void;
-  close: () => void;
 }
 
-const useMenuStore = create<MenuState>((set) => ({
-  open: false,
-  x: 0,
-  y: 0,
-  items: [],
-  show: (x, y, items) => set({ open: true, x, y, items }),
-  close: () => set({ open: false }),
-}));
+const useMenu = create<{ menu: Menu | null }>(() => ({ menu: null }));
+const close = () => useMenu.setState({ menu: null });
 
-export function openContextMenu(e: ReactMouseEvent, items: MenuItem[]) {
+export function openMenuAt(x: number, y: number, items: MenuItem[]) {
+  useMenu.setState({ menu: { x, y, items } });
+}
+export function openMenu(e: MouseEvent, items: MenuItem[]) {
   e.preventDefault();
   e.stopPropagation();
-  useMenuStore.getState().show(e.clientX, e.clientY, items);
+  openMenuAt(e.clientX, e.clientY, items);
+}
+/** Below a button, as a drop-down. */
+export function openMenuBelow(button: HTMLElement, items: MenuItem[]) {
+  const r = button.getBoundingClientRect();
+  openMenuAt(r.left, r.bottom + 4, items);
 }
 
-export function openContextMenuAt(x: number, y: number, items: MenuItem[]) {
-  useMenuStore.getState().show(x, y, items);
-}
-
-export function closeContextMenu() {
-  useMenuStore.getState().close();
-}
-
-function MenuPanel({ x, y, items }: { x: number; y: number; items: MenuItem[] }) {
+function Panel({ x, y, items }: Menu) {
   const ref = useRef<HTMLDivElement>(null);
-  const [pos, setPos] = useState({ x, y });
-  const close = useMenuStore((s) => s.close);
-  const [flipped, setFlipped] = useState<ReadonlySet<MenuItem>>(() => new Set());
-
+  const [at, setAt] = useState({ x, y });
   useLayoutEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const width = el.offsetWidth;
+    const el = ref.current!;
     const height = Math.min(el.scrollHeight, window.innerHeight - 16);
-    setPos({
-      x: Math.max(8, Math.min(x, window.innerWidth - width - 8)),
+    setAt({
+      x: Math.max(8, Math.min(x, window.innerWidth - el.offsetWidth - 8)),
       y: Math.max(8, Math.min(y, window.innerHeight - height - 8)),
     });
-  }, [x, y]);
-
+  }, [x, y, items]);
   useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const enabled = () =>
-      [...el.querySelectorAll<HTMLButtonElement>("button.ctx-item:not(:disabled)")];
+    const el = ref.current!;
+    const before = document.activeElement as HTMLElement | null;
+    const enabled = () => [...el.querySelectorAll<HTMLButtonElement>("button:not(:disabled)")];
     enabled()[0]?.focus();
     const onKey = (e: KeyboardEvent) => {
+      e.stopPropagation();
+      if (e.key === "Escape" || e.key === "Tab") {
+        e.preventDefault();
+        close();
+        before?.focus();
+      }
       if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
       e.preventDefault();
-      e.stopPropagation();
-      const items = enabled();
-      if (items.length === 0) return;
-      const cur = items.indexOf(document.activeElement as HTMLButtonElement);
-      const next =
-        e.key === "Home" ? 0
-        : e.key === "End" ? items.length - 1
-        : e.key === "ArrowDown" ? (cur + 1) % items.length
-        : (cur - 1 + items.length) % items.length;
-      items[next].focus();
+      const all = enabled();
+      const now = all.indexOf(document.activeElement as HTMLButtonElement);
+      const next = { Home: 0, End: all.length - 1, ArrowDown: now + 1, ArrowUp: now - 1 }[e.key]!;
+      all[(next + all.length) % all.length]?.focus();
     };
     el.addEventListener("keydown", onKey);
     return () => el.removeEventListener("keydown", onKey);
   }, [items]);
-
   return (
-    <motion.div
+    <div
       ref={ref}
-      className="ctx-menu glass-e3"
-      style={{ left: pos.x, top: pos.y, maxHeight: `calc(100vh - ${Math.round(pos.y) + 8}px)` }}
-      initial={{ opacity: 0, scale: 0.96, y: -4 }}
-      animate={{ opacity: 1, scale: 1, y: 0 }}
-      exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.12 } }}
-      transition={springSnappy}
+      className="ctx-menu"
       role="menu"
+      style={{ left: at.x, top: at.y, maxHeight: `calc(100vh - ${Math.round(at.y) + 8}px)` }}
     >
-      {items.map((item, i) => {
-        if (item.kind === "separator") return <div key={i} className="ctx-sep" />;
-        if (item.kind === "heading")
-          return (
-            <div key={i} className="ctx-heading">
-              {item.label}
-            </div>
-          );
-        if (item.kind === "check") {
-          const checked = item.checked !== flipped.has(item);
-          return (
-            <button
-              key={i}
-              role="menuitemcheckbox"
-              aria-checked={checked}
-              className="ctx-item"
-              onClick={() => {
-                item.action();
-                setFlipped((prev) => {
-                  const next = new Set(prev);
-                  if (!next.delete(item)) next.add(item);
-                  return next;
-                });
-              }}
-            >
-              <span className={`ctx-checkbox ${checked ? "ctx-checked" : ""}`}>
-                {checked && (
-                  <motion.span
-                    style={{ display: "grid", placeItems: "center" }}
-                    initial={{ scale: 0.4, opacity: 0 }}
-                    animate={{ scale: 1, opacity: 1 }}
-                    transition={springSnappy}
-                  >
-                    <Check size={11} strokeWidth={2.5} />
-                  </motion.span>
-                )}
-              </span>
-              <span className="ctx-label">{item.label}</span>
-            </button>
-          );
-        }
-        return (
+      {items.map((item, i) =>
+        item.kind === "separator" ? (
+          <div key={i} className="menu-sep" role="separator" />
+        ) : item.kind === "heading" ? (
+          <div key={i} className="menu-heading">
+            {item.label}
+          </div>
+        ) : (
           <button
             key={i}
             role="menuitem"
-            className={`ctx-item ${item.danger ? "ctx-danger" : ""}`}
+            className={`menu-item${item.danger ? " menu-danger" : ""}`}
             disabled={item.disabled}
             onClick={() => {
-              item.action();
               close();
+              item.action();
             }}
           >
-            {item.icon && <span className="ctx-icon">{item.icon}</span>}
-            <span className="ctx-label">{item.label}</span>
+            <span className="menu-icon">{item.icon}</span>
+            <span className="menu-label">{item.label}</span>
           </button>
-        );
-      })}
-    </motion.div>
+        ),
+      )}
+    </div>
   );
 }
 
 export function ContextMenuHost() {
-  const { open, x, y, items } = useMenuStore();
-  const close = useMenuStore((s) => s.close);
-
+  const menu = useMenu((s) => s.menu);
   useEffect(() => {
-    if (!open) return;
-    const onKey = (e: KeyboardEvent) => e.key === "Escape" && close();
-    const onScroll = () => close();
-    const onWheel = (e: WheelEvent) => {
-      if (e.target instanceof Element && e.target.closest(".ctx-menu")) return;
-      close();
-    };
-    window.addEventListener("keydown", onKey);
-    window.addEventListener("wheel", onWheel, { passive: true });
-    window.addEventListener("resize", onScroll);
+    if (!menu) return;
+    window.addEventListener("resize", close);
+    window.addEventListener("blur", close);
     return () => {
-      window.removeEventListener("keydown", onKey);
-      window.removeEventListener("wheel", onWheel);
-      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("resize", close);
+      window.removeEventListener("blur", close);
     };
-  }, [open, close]);
-
+  }, [menu]);
+  if (!menu) return null;
   return (
-    <AnimatePresence>
-      {open && (
-        <>
-          <div
-            className="ctx-backdrop"
-            onClick={close}
-            onContextMenu={(e) => {
-              e.preventDefault();
-              close();
-            }}
-          />
-          <MenuPanel x={x} y={y} items={items} />
-        </>
-      )}
-    </AnimatePresence>
+    <>
+      <div
+        className="menu-backdrop"
+        onPointerDown={close}
+        onContextMenu={(e) => {
+          e.preventDefault();
+          close();
+        }}
+      />
+      <Panel {...menu} />
+    </>
   );
 }

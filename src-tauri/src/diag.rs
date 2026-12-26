@@ -35,7 +35,10 @@ impl FaceNames {
             keys.push(format!("full name \"{}\"", self.full.to_lowercase()));
         }
         if !self.postscript.is_empty() {
-            keys.push(format!("PostScript name \"{}\"", self.postscript.to_lowercase()));
+            keys.push(format!(
+                "PostScript name \"{}\"",
+                self.postscript.to_lowercase()
+            ));
         }
         keys
     }
@@ -50,10 +53,16 @@ pub fn log(line: &str) {
         return;
     }
     let path = log_path();
+    if crate::local::check(&path).is_err() {
+        return;
+    }
     if let Some(dir) = path.parent() {
         let _ = fs::create_dir_all(dir);
     }
-    if fs::metadata(&path).map(|m| m.len() > MAX_BYTES).unwrap_or(false) {
+    if fs::metadata(&path)
+        .map(|m| m.len() > MAX_BYTES)
+        .unwrap_or(false)
+    {
         let _ = fs::rename(&path, path.with_extension("old.log"));
     }
     if let Ok(mut file) = OpenOptions::new().create(true).append(true).open(&path) {
@@ -63,7 +72,7 @@ pub fn log(line: &str) {
 
 pub fn session_start() {
     log(&format!(
-        "---- ZFontManager {} on {} ----",
+        "---- TypeCast {} on {} ----",
         env!("CARGO_PKG_VERSION"),
         std::env::consts::OS
     ));
@@ -115,7 +124,10 @@ pub fn name_clashes(
 
 pub fn postscript_index(faces: &[crate::font_types::FontFace]) -> HashMap<String, Vec<String>> {
     let mut index: HashMap<String, Vec<String>> = HashMap::new();
-    for face in faces.iter().filter(|f| !crate::parser::is_web_format(f.format)) {
+    for face in faces
+        .iter()
+        .filter(|f| !crate::parser::is_web_format(f.format))
+    {
         let Some(ps) = face.postscript_name.as_deref().filter(|s| !s.is_empty()) else {
             continue;
         };
@@ -140,7 +152,11 @@ pub fn library_clashes(
 ) -> Vec<(String, String)> {
     let mut clashes: Vec<(String, String)> = Vec::new();
     for n in names.iter().filter(|n| !n.postscript.is_empty()) {
-        for other in index.get(&n.postscript.to_lowercase()).into_iter().flatten() {
+        for other in index
+            .get(&n.postscript.to_lowercase())
+            .into_iter()
+            .flatten()
+        {
             if other != path && !clashes.iter().any(|(_, o)| o == other) {
                 clashes.push((n.postscript.clone(), other.clone()));
             }
@@ -173,7 +189,10 @@ pub fn activation(path: &str, active: bool, result: &Result<(), String>) {
         let typographic = if n.typographic_family.is_empty() && n.typographic_subfamily.is_empty() {
             String::new()
         } else {
-            format!(" typographic \"{} / {}\"", n.typographic_family, n.typographic_subfamily)
+            format!(
+                " typographic \"{} / {}\"",
+                n.typographic_family, n.typographic_subfamily
+            )
         };
         log(&format!(
             "  face {}: family \"{}\" style \"{}\" full \"{}\" postscript \"{}\"{typographic}",
@@ -182,7 +201,9 @@ pub fn activation(path: &str, active: bool, result: &Result<(), String>) {
     }
     let mut warned: Vec<String> = Vec::new();
     for (key, other) in name_clashes(names_by_key, path, &names) {
-        log(&format!("  WARNING same {key} as {other}: apps may show only one of the two"));
+        log(&format!(
+            "  WARNING same {key} as {other}: apps may show only one of the two"
+        ));
         warned.push(other);
     }
     if let Ok(library) = LIBRARY_POSTSCRIPT.lock() {
@@ -209,7 +230,10 @@ pub fn batch(active: bool, total: usize, failed: usize) {
 }
 
 pub fn timestamp(at: SystemTime) -> String {
-    let secs = at.duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = at
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     let days = (secs / 86_400) as i64;
     let rem = secs % 86_400;
     let z = days + 719_468;
@@ -262,10 +286,20 @@ mod tests {
             active.insert(key, "/fonts/text.otf".to_string());
         }
 
-        let same_file = [face("Serif Text", "Regular", "Serif Text", "SerifText-Regular")];
+        let same_file = [face(
+            "Serif Text",
+            "Regular",
+            "Serif Text",
+            "SerifText-Regular",
+        )];
         assert!(name_clashes(&active, "/fonts/text.otf", &same_file).is_empty());
 
-        let other_family = [face("Serif Display", "Regular", "Serif Display", "SerifDisplay-Regular")];
+        let other_family = [face(
+            "Serif Display",
+            "Regular",
+            "Serif Display",
+            "SerifDisplay-Regular",
+        )];
         assert!(name_clashes(&active, "/fonts/display.otf", &other_family).is_empty());
 
         let copy = [face("SERIF TEXT", "Regular", "Other Full", "Other-PS")];
@@ -280,26 +314,25 @@ mod tests {
         let mut index = HashMap::new();
         index.insert(
             "serif-regular".to_string(),
-            vec!["/lib/serif.otf".to_string(), "/system/serif.otf".to_string()],
+            vec![
+                "/lib/serif.otf".to_string(),
+                "/system/serif.otf".to_string(),
+            ],
         );
         let names = [face("Serif", "Regular", "Serif", "Serif-Regular")];
         let found = library_clashes(&index, "/lib/serif.otf", &names);
-        assert_eq!(found, vec![("Serif-Regular".to_string(), "/system/serif.otf".to_string())]);
+        assert_eq!(
+            found,
+            vec![("Serif-Regular".to_string(), "/system/serif.otf".to_string())]
+        );
         let other = [face("Serif", "Bold", "Serif Bold", "Serif-Bold")];
         assert!(library_clashes(&index, "/lib/serif-bold.otf", &other).is_empty());
     }
 
     #[test]
     fn reads_names_from_a_real_font() {
-        let Some(path) = ["/usr/share/fonts", "/usr/local/share/fonts"]
-            .iter()
-            .flat_map(|d| walkdir::WalkDir::new(d).into_iter().filter_map(|e| e.ok()))
-            .map(|e| e.into_path())
-            .find(|p| p.extension().is_some_and(|x| x == "ttf" || x == "otf"))
-        else {
-            return;
-        };
-        let names = face_names(&path);
+        let path = std::env::var("ZFM_TEST_FONT").unwrap_or(r"C:\Windows\Fonts\arial.ttf".into());
+        let names = face_names(Path::new(&path));
         assert!(!names.is_empty());
         assert!(!names[0].family.is_empty());
     }

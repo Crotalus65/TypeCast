@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct VariationAxis {
     pub tag: String,
     pub min: f32,
@@ -22,10 +22,7 @@ pub enum FontFormat {
 #[serde(rename_all = "lowercase")]
 pub enum FontSource {
     System,
-
     User,
-
-    Managed,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -39,20 +36,20 @@ pub enum Classification {
     Unknown,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct FontFace {
     pub id: String,
     pub path: String,
 
     pub preview_path: Option<String>,
+    pub content_hash: String,
+    pub synced_source: Option<String>,
     pub face_index: u32,
     pub family: String,
     pub style: String,
     pub postscript_name: Option<String>,
     pub foundry: Option<String>,
-    pub license: Option<String>,
-    pub license_url: Option<String>,
     pub format: FontFormat,
     pub is_variable: bool,
     pub axes: Vec<VariationAxis>,
@@ -65,10 +62,8 @@ pub struct FontFace {
     pub features: Vec<String>,
     pub glyph_count: u16,
     pub file_size: u64,
-    pub created_at: Option<u64>,
     pub source: FontSource,
     pub installable: bool,
-    pub deactivatable: bool,
     pub active: bool,
 }
 

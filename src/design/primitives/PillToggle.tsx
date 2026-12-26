@@ -1,45 +1,31 @@
-import { motion } from "motion/react";
-import { useState } from "react";
-import { springBouncy } from "../springs";
-import { playToggle } from "../../lib/sound";
-
 interface Props {
   on: boolean;
+  /** Some of it is on, or it is on for this PC only. */
   mixed?: boolean;
+  busy?: boolean;
   disabled?: boolean;
   onChange: (on: boolean) => void;
   label: string;
-  size?: "sm" | "lg";
 }
 
-export function PillToggle({ on, mixed = false, disabled, onChange, label, size = "sm" }: Props) {
-  const isMixed = mixed && !on;
-  const [pressed, setPressed] = useState(false);
-
+export function PillToggle({ on, mixed = false, busy = false, disabled, onChange, label }: Props) {
+  const half = mixed && !on;
   return (
-    <motion.button
+    <button
+      type="button"
       role="switch"
-      aria-checked={isMixed ? "mixed" : on}
+      aria-checked={half ? "mixed" : on}
       aria-label={label}
-      disabled={disabled}
-      className={`pill-toggle pill-${size} ${on ? "pill-on" : ""} ${isMixed ? "pill-mixed" : ""}`}
+      aria-busy={busy}
+      title={label}
+      disabled={disabled || busy}
+      className={`pill-toggle${on ? " pill-on" : ""}${half ? " pill-mixed" : ""}`}
       onClick={(e) => {
         e.stopPropagation();
-        playToggle(!on);
         onChange(!on);
       }}
-      onPointerDown={() => !disabled && setPressed(true)}
-      onPointerUp={() => setPressed(false)}
-      onPointerLeave={() => setPressed(false)}
-      whileTap={disabled ? undefined : { scale: 0.94 }}
     >
-      <motion.span
-        className="pill-thumb"
-        layout
-        animate={{ scaleX: pressed ? 1.25 : 1 }}
-        transition={springBouncy}
-        style={{ originX: on ? 1 : 0 }}
-      />
-    </motion.button>
+      <span className="pill-thumb" />
+    </button>
   );
 }

@@ -26,27 +26,3 @@ export function wheelStep(state: WheelState, pixels: number, now: number): -1 | 
 export function stepIndex(index: number, step: number, count: number): number {
   return Math.min(count - 1, Math.max(0, index + step));
 }
-
-export const GESTURE_STEP_RATIO = 1.12;
-
-export interface GestureState {
-  base: number;
-}
-
-export function gestureStep(state: GestureState, scale: number): -1 | 0 | 1 {
-  if (!Number.isFinite(scale) || scale <= 0) return 0;
-  if (!Number.isFinite(state.base) || state.base <= 0) {
-    state.base = scale;
-    return 0;
-  }
-  const ratio = scale / state.base;
-  if (ratio >= GESTURE_STEP_RATIO) {
-    state.base = scale;
-    return 1;
-  }
-  if (ratio <= 1 / GESTURE_STEP_RATIO) {
-    state.base = scale;
-    return -1;
-  }
-  return 0;
-}

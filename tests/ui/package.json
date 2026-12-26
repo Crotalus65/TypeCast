@@ -1,0 +1,9 @@
+{
+  "name": "typecast-local-ui-checks",
+  "version": "0.27.1",
+  "private": true,
+  "dependencies": {
+    "@testing-library/dom": "10.4.2",
+    "jsdom": "26.1.0"
+  }
+}
