@@ -11,14 +11,20 @@ import {
   fromFamilies,
   ids,
   importTags,
+  joinShared,
   labelNames,
   matchesTags,
   mergeTags,
+  readShared,
+  sameBook,
   setLabel,
   shareable,
+  sharedText,
   tagGroups,
   tagIndex,
   validateBook,
+  type Book,
+  type Share,
 } from "../src/lib/tagBook.ts";
 import { folderMoves, moveFolderTags } from "../src/lib/folderTransfer.ts";
 import type { Face } from "../src/lib/library.ts";
@@ -151,6 +157,113 @@ test("a cross-PC merge carries removals and independent edits, keeping private p
   assert.deepEqual(shareable(combined).folder, { "sync:/sub": ["b"] });
   assert.deepEqual(mergeTags(combined, shareable(combined), shareable(combined)), combined);
   assert.deepEqual(mergeTags(local, deleteLabel(remote, "b"), base).folder, {});
+});
+
+/** PCs with a sync app between them. It keeps one file, and sets a second one aside. */
+function sharing(count: number, keeps: "online" | "local" = "online") {
+  let online = { text: null as string | null, version: 0 };
+  const pcs = Array.from({ length: count }, (_, i) => ({
+    book: initial as Book,
+    share: null as Share | null,
+    text: null as string | null,
+    version: 0,
+    edited: false,
+    /** One look at the shared file, as TypeCast takes every 30 seconds. */
+    look() {
+      const file = this.text === null ? null : readShared(JSON.parse(this.text));
+      const now = { directory: "C:/Sync", me: "t" + i, computer: "PC" + i };
+      const { book, share, write } = joinShared(this.book, file, this.share, now);
+      if (write) [this.text, this.edited] = [sharedText({ book: share.base, seen: share.seen }), true];
+      // What is kept has to survive a restart.
+      const saved = decodeWorkspace(read({ version: 1, book, share }), {});
+      [this.book, this.share] = [saved.book, saved.share];
+      return write;
+    },
+    sync() {
+      if (this.edited && (online.version === this.version || keeps === "local"))
+        online = { text: this.text, version: online.version + 1 };
+      Object.assign(this, { ...online, edited: false });
+    },
+    tag(family: string, id: string, add = true) {
+      this.book = assign(this.book, "family", [family], id, add);
+      this.look();
+    },
+  }));
+  const settle = () => {
+    for (let round = 0; round < 2 * count + 2; round++) for (const pc of pcs) pc.sync(), pc.look();
+    for (const pc of pcs) assert.equal(pc.look(), false, "nothing more to say");
+  };
+  settle();
+  return { pcs, settle };
+}
+
+test("tags set on two PCs before the folder has synced are all kept", () => {
+  for (const keeps of ["online", "local"] as const) {
+    const { pcs, settle } = sharing(2, keeps);
+    const [laptop, desktop] = pcs;
+    // A sync app that keeps the later file can bring back what was removed meanwhile.
+    if (keeps === "online") desktop.tag("Old", "a");
+    settle();
+    laptop.tag("Roman", "a");
+    laptop.tag("Roman", "b");
+    if (keeps === "online") laptop.tag("Old", "a", false);
+    laptop.book = setLabel(laptop.book, "Poster", "#123456", "p");
+    laptop.tag("Gothic", "p");
+    desktop.tag("Italic", "b");
+    desktop.sync();
+    settle();
+    for (const pc of pcs) {
+      assert.deepEqual(read(pc.book.family), { Gothic: ["p"], Italic: ["b"], Roman: ["a", "b"] }, keeps);
+      assert.equal(pc.book.labels.length, 3);
+    }
+    // Afterwards, removing still travels, from either side.
+    laptop.tag("Roman", "b", false);
+    settle();
+    desktop.tag("Gothic", "p", false);
+    settle();
+    for (const pc of pcs) assert.deepEqual(read(pc.book.family), { Italic: ["b"], Roman: ["a"] });
+  }
+});
+
+test("no order of edits and syncs between three PCs loses a tag or keeps them apart", () => {
+  let seed = 7;
+  const random = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
+  for (let run = 0; run < 150; run++) {
+    const { pcs, settle } = sharing(3, run % 2 ? "online" : "local");
+    const wanted: string[] = [];
+    for (let step = 0; step < 25; step++) {
+      const pc = pcs[random(3)];
+      if (random(2)) {
+        wanted.push(`F${step}`);
+        pc.tag(`F${step}`, random(2) ? "a" : "b");
+      } else pc.sync(), pc.look();
+    }
+    settle();
+    for (const pc of pcs) {
+      assert.deepEqual(Object.keys(pc.book.family).sort(), wanted.sort(), `run ${run}`);
+      assert(sameBook(pc.book, pcs[0].book));
+    }
+  }
+});
+
+test("a shared file and a profile from 0.27.1 keep working", () => {
+  const base = assign(initial, "family", ["Roman"], "a", true);
+  const before = decodeWorkspace({ version: 1, book: base, share: { directory: "C:/Sync", base } }, {}).share!;
+  const now = { directory: "C:/Sync", me: "t1", computer: "PC" };
+  const older = (book: Book) => readShared(JSON.parse(exportTags(book)));
+  const same = joinShared(base, older(base), before, now);
+  assert.deepEqual([same.write, same.share.seen, same.share.common], [false, {}, undefined]);
+  // The other PC, still on 0.27.1, removed one tag and added another.
+  const theirs = assign(assign(base, "family", ["Roman"], "a", false), "family", ["Italic"], "b", true);
+  const next = joinShared(assign(base, "family", ["Gothic"], "b", true), older(theirs), before, now);
+  assert.deepEqual(read(next.book.family), { Gothic: ["b"], Italic: ["b"] });
+  assert.deepEqual([next.write, next.share.seen], [true, { t1: 1 }]);
+  // 0.27.1 reads the counts without minding them. Odd ones are left out.
+  const text = sharedText({ book: next.share.base, seen: next.share.seen });
+  assert.deepEqual(importTags(JSON.parse(text), null, true), next.share.base);
+  const odd = { ...JSON.parse(text), seen: { t1: 2, t2: "x", "No good": 1 } };
+  assert.deepEqual(readShared(odd).seen, { t1: 2 });
+  assert.throws(() => readShared({ ...JSON.parse(text), book: assign(initial, "folder", ["local:d:/x"], "a", true) }));
 });
 
 test("first connection and manual import combine assignments for equivalent names", () => {

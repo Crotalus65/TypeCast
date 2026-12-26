@@ -183,5 +183,6 @@ export const ipc = {
   getAutostart: () => invoke<boolean>("get_autostart"),
   setAutostart: (enabled: boolean) => invoke<void>("set_autostart", { enabled }),
   startsHidden: () => invoke<boolean>("starts_hidden"),
+  computerName: () => invoke<string>("computer_name"),
   portableDir: () => invoke<string | null>("portable_dir"),
 };

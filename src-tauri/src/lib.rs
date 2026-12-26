@@ -614,6 +614,12 @@ async fn download_fonts(store: State<'_, Store>, paths: Vec<String>) -> Result<u
     Ok(asked.count())
 }
 
+/// Tells the PCs that share tags apart, also when a TypeCast folder was copied.
+#[tauri::command]
+fn computer_name() -> String {
+    std::env::var("COMPUTERNAME").unwrap_or_default()
+}
+
 #[tauri::command]
 fn portable_dir() -> Option<String> {
     store::portable_dir().map(|dir| dir.to_string_lossy().into_owned())
@@ -825,6 +831,7 @@ pub fn run() {
             fonts_with_char,
             proof_data,
             get_preview_font,
+            computer_name,
             portable_dir,
             set_ui_scale,
             get_prefs,

@@ -7,12 +7,18 @@ import {
   exportTags,
   filtering,
   folderDisplay,
+  freshId,
   importTags,
+  joinShared,
   labelNames,
   mergeTags,
-  shareable,
+  readShared,
+  sameBook,
+  sameShare,
+  sharedText,
   tagGroups,
   type Book,
+  type Shared,
   type Workspace,
 } from "../lib/tagBook";
 import { plural, readJson } from "../lib/text";
@@ -94,31 +100,15 @@ export async function convertCollections() {
   }
 }
 
-function inOrder(book: Book): Book {
-  const order = (a: string, b: string) => (a < b ? -1 : a === b ? 0 : 1);
-  const map = (data: Record<string, string[]>) =>
-    Object.fromEntries(
-      Object.keys(data)
-        .sort(order)
-        .map((k) => [k, [...data[k]].sort(order)]),
-    );
-  return {
-    labels: [...book.labels].sort((a, b) => order(a.id, b.id)),
-    family: map(book.family),
-    file: map(book.file),
-    folder: map(book.folder),
-  };
-}
-const same = (a: Book, b: Book) => JSON.stringify(inOrder(a)) === JSON.stringify(inOrder(b));
-
-function readShared(text: string): Book {
+function read(text: string): Shared {
   try {
-    const book = importTags(JSON.parse(text), null, true);
-    if (Object.keys(book.folder).every((k) => k.startsWith("sync:"))) return book;
-  } catch {}
-  throw Error("The shared tag file can't be read. It has been left as it is.");
+    return readShared(JSON.parse(text));
+  } catch {
+    throw Error("The shared tag file can't be read. It has been left as it is.");
+  }
 }
 
+let computer: Promise<string> | undefined;
 /**
  * TypeCast-Tags.json holds the tags of every PC. Compare it with the version
  * both sides last agreed on, so that removing a tag travels as well.
@@ -126,29 +116,24 @@ function readShared(text: string): Book {
  * first: this folder is new here. again: write the file anew, if need be.
  */
 async function exchange(directory: string, how: "usual" | "first" | "again" = "usual") {
-  const { tagWorkspace: ws, tagReady } = useFontStore.getState();
-  if (!tagReady) return;
-  const agreed = how === "usual" && ws.share?.directory === directory ? ws.share.base : null;
-  const read = await ipc.tagExchange(directory);
+  computer ??= ipc.computerName().catch(() => "");
+  const here = await computer;
+  const { tagWorkspace: ws } = useFontStore.getState();
+  const before = how === "usual" && ws.share?.directory === directory ? ws.share : null;
+  const found = await ipc.tagExchange(directory);
   // A sync app that is catching up can make the file vanish for a while.
-  if (agreed && read.text === null)
+  if (before && found.text === null)
     throw Error("The shared tag file is missing. Your tags on this PC are safe.");
-  let remote: Book | null = null;
+  let file: Shared | null = null;
   try {
-    if (read.text !== null) remote = readShared(read.text);
+    if (found.text !== null) file = read(found.text);
   } catch (e) {
     if (how !== "again") throw e;
   }
-  const book = !remote
-    ? ws.book
-    : agreed
-      ? mergeTags(ws.book, remote, agreed)
-      : mergeTags(remote, ws.book);
-  const base = inOrder(shareable(book));
-  const text = exportTags(base);
-  if (read.text !== text) await ipc.tagExchange(directory, read.revision, text);
-  if (!agreed || !same(ws.book, book) || !same(agreed, base))
-    await keep({ ...ws, book, share: { directory, base } });
+  const me = before?.me && before.computer === here ? before.me : freshId();
+  const { book, share, write } = joinShared(ws.book, file, before, { directory, me, computer: here });
+  if (write) await ipc.tagExchange(directory, found.revision, sharedText({ book: share.base, seen: share.seen }));
+  if (!sameBook(ws.book, book) || !sameShare(ws.share, share)) await keep({ ...ws, book, share });
 }
 
 const isSame = (a: string, b: string) => folderKey(a) === folderKey(b);
@@ -157,6 +142,8 @@ const isSame = (a: string, b: string) => folderKey(a) === folderKey(b);
  * used gets one last exchange, so nothing in it is lost.
  */
 export async function exchangeTags(again = false): Promise<boolean> {
+  // The sidebar already says why the tags couldn't be loaded.
+  if (!useFontStore.getState().tagReady) return false;
   try {
     await inTurn(async () => {
       const { syncStatus, shareTags, tagWorkspace } = useFontStore.getState();

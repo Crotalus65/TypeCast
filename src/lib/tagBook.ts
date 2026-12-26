@@ -12,10 +12,28 @@ export type Scope = "family" | "file" | "folder";
 export interface Book extends Record<Scope, Assignments> {
   labels: Label[];
 }
+/** How often each PC has written the shared file, as far as a copy of it knows. */
+export type Seen = Record<string, number>;
+/** What the shared file holds. Versions before 0.27.2 don't count their writes. */
+export interface Shared {
+  book: Book;
+  seen: Seen | null;
+}
+export interface Share {
+  directory: string;
+  /** What this PC last read or wrote there. */
+  base: Book;
+  seen: Seen;
+  /** The last version that came from another PC, if that isn't the base. */
+  common?: { book: Book; seen: Seen };
+  /** This PC in the counts, and the computer it belongs to: folders get copied. */
+  me: string;
+  computer: string;
+}
 export interface Workspace {
   version: 1;
   book: Book;
-  share: { directory: string; base: Book } | null;
+  share: Share | null;
   /** Collections and favorites from before 0.26 have been turned into tags. */
   converted?: true;
 }
@@ -252,17 +270,42 @@ export function decodeWorkspace(data: unknown, legacy: Assignments): Workspace {
   const book = validateBook(data.book);
   const converted = data.converted === true ? { converted: true as const } : {};
   if (data.share === null) return { version: 1, book, share: null, ...converted };
-  if (!object(data.share) || typeof data.share.directory !== "string" || !data.share.directory)
-    return invalid();
+  const { share } = data;
+  if (!object(share) || typeof share.directory !== "string" || !share.directory) return invalid();
+  const common = object(share.common)
+    ? { common: { book: validateBook(share.common.book), seen: readSeen(share.common.seen) ?? {} } }
+    : {};
   return {
     version: 1,
     book,
-    share: { directory: data.share.directory, base: validateBook(data.share.base) },
+    share: {
+      directory: share.directory,
+      base: validateBook(share.base),
+      seen: readSeen(share.seen) ?? {},
+      ...common,
+      me: typeof share.me === "string" ? share.me : "",
+      computer: typeof share.computer === "string" ? share.computer : "",
+    },
     ...converted,
   };
 }
 export function exportTags(book: Book) {
   return JSON.stringify({ app: "TypeCast Tags", version: 1, book }, null, 2);
+}
+export function sharedText({ book, seen }: Shared) {
+  return JSON.stringify({ app: "TypeCast Tags", version: 1, ...(seen && { seen }), book }, null, 2);
+}
+export function readShared(value: unknown): Shared {
+  const book = importTags(value, null, true);
+  if (!Object.keys(book.folder).every((k) => k.startsWith("sync:"))) return invalid();
+  return { book, seen: object(value) ? readSeen(value.seen) : null };
+}
+function readSeen(value: unknown): Seen | null {
+  if (!object(value)) return null;
+  const counts = Object.entries(value).filter(
+    (pair): pair is [string, number] => /^t[0-9a-z]+$/.test(pair[0]) && Number.isSafeInteger(pair[1]),
+  );
+  return Object.fromEntries(counts);
 }
 export function importTags(value: unknown, root: string | null, shared = false): Book {
   if (!object(value)) return invalid();
@@ -289,6 +332,86 @@ export function shareable(book: Book): Book {
     ...book,
     folder: Object.fromEntries(Object.entries(book.folder).filter(([k]) => k.startsWith("sync:"))),
   };
+}
+
+function inOrder(book: Book): Book {
+  const order = (a: string, b: string) => (a < b ? -1 : a === b ? 0 : 1);
+  const map = (data: Assignments) =>
+    Object.fromEntries(
+      Object.keys(data)
+        .sort(order)
+        .map((k) => [k, [...data[k]].sort(order)]),
+    );
+  return {
+    labels: [...book.labels].sort((a, b) => order(a.id, b.id)),
+    family: map(book.family),
+    file: map(book.file),
+    folder: map(book.folder),
+  };
+}
+export const sameBook = (a: Book, b: Book) =>
+  a === b || JSON.stringify(inOrder(a)) === JSON.stringify(inOrder(b));
+
+const covers = (a: Seen, b: Seen) => Object.keys(b).every((pc) => (a[pc] ?? 0) >= b[pc]);
+const sameSeen = (a: Seen, b: Seen) => covers(a, b) && covers(b, a);
+const latest = (a: Seen, b: Seen): Seen =>
+  Object.fromEntries(
+    [...new Set([...Object.keys(a), ...Object.keys(b)])]
+      .sort()
+      .map((pc) => [pc, Math.max(a[pc] ?? 0, b[pc] ?? 0)]),
+  );
+export const sameShare = (a: Share | null, b: Share | null) =>
+  a === b ||
+  (!!a &&
+    !!b &&
+    a.directory === b.directory &&
+    a.me === b.me &&
+    a.computer === b.computer &&
+    sameSeen(a.seen, b.seen) &&
+    sameBook(a.base, b.base) &&
+    !a.common === !b.common &&
+    (!a.common || !b.common || (sameSeen(a.common.seen, b.common.seen) && sameBook(a.common.book, b.common.book))));
+
+/**
+ * Bring this PC's tags and the shared file together. A tag that is in the last
+ * version both sides had, and missing on one side now, was removed there.
+ *
+ * If two PCs write the file before it has synced, the sync app keeps one of the
+ * two and sets the other aside. The file then lacks a write of this PC. Compared
+ * with that write, every tag added here would look like one removed there. So go
+ * back to the last version that came from another PC, or if that doesn't fit
+ * either, remove nothing. A tag that was removed in the meantime can come back
+ * that way, but none that was added gets lost.
+ */
+export function joinShared(
+  mine: Book,
+  file: Shared | null,
+  before: Share | null,
+  now: { directory: string; me: string; computer: string },
+): { book: Book; share: Share; write: boolean } {
+  const last = before && { book: before.base, seen: before.seen };
+  const common = before?.common ?? last;
+  const theirs = file?.seen ?? {};
+  let book = mine;
+  if (file) {
+    // An older version of TypeCast doesn't say what it has seen.
+    const agreed = !file.seen
+      ? last
+      : [last, common].find((version) => version && covers(theirs, version.seen));
+    book = agreed
+      ? mergeTags(mine, file.book, agreed.book)
+      : before
+        ? mergeTags(mine, file.book)
+        : mergeTags(file.book, mine);
+  }
+  const base = inOrder(shareable(book));
+  const write = !file || !sameBook(file.book, base);
+  const seen = latest(theirs, before?.seen ?? {});
+  if (write) seen[now.me] = (seen[now.me] ?? 0) + 1;
+  const own = !!file?.seen && !!last && sameSeen(file.seen, last.seen);
+  const shared = own ? common! : file ? { book: file.book, seen: theirs } : (common ?? { book: blankBook(), seen: {} });
+  const apart = !sameSeen(shared.seen, seen) || !sameBook(shared.book, base);
+  return { book, share: { ...now, base, seen, ...(apart && { common: shared }) }, write };
 }
 
 // Reconcile two snapshots against the last successful exchange. This makes

@@ -113,6 +113,7 @@ function windows(over) {
     set_ui_scale: () => 1,
     starts_hidden: () => false,
     portable_dir: () => "C:\\TypeCast\\data",
+    computer_name: () => "LAPTOP",
     get_autostart: () => s.autostart,
     set_autostart: (a) => void (s.autostart = a.enabled),
     get_folders: () => s.watched,
@@ -559,6 +560,42 @@ const scenarios = {
     await b.button("Write a new one", ".settings");
     assert.equal(JSON.parse(b.s.shared[ROOT]).book.labels.length, 3);
     b.done();
+  },
+
+  async "two PCs tag before the folder has synced"() {
+    const a = await open();
+    const tag = async (family, name) => {
+      await a.click(a.card(family, ".tag-add"));
+      await a.type("dialog input[type=text]", name);
+      await a.key("Enter", {}, a.d.querySelector("dialog input[type=text]"));
+      await a.button("Done", "dialog");
+      await sleep(60);
+    };
+    await tag("Cardo", "Body");
+    const before = a.s.shared[ROOT];
+    await tag("Lora", "Poster");
+    assert.notEqual(a.s.shared[ROOT], before);
+    // The other PC only knew the first version. The sync app keeps its file.
+    const other = JSON.parse(before);
+    other.book.family.Lato = [other.book.labels[0].id];
+    other.seen = { ...other.seen, tother: 1 };
+    a.s.shared[ROOT] = JSON.stringify(other);
+    fireEvent(a.w, new a.w.Event("focus"));
+    await sleep(100);
+    for (const book of [a.s.tags.book, JSON.parse(a.s.shared[ROOT]).book]) {
+      assert.deepEqual(book.labels.map((l) => l.name).sort(), ["Body", "Poster"]);
+      assert.deepEqual(Object.keys(book.family).sort(), ["Cardo", "Lato", "Lora"]);
+    }
+    a.done();
+  },
+
+  async "tags that can't be loaded"() {
+    const a = await open({ fail: { get_tag_workspace: "Disk error" } });
+    fireEvent(a.w, new a.w.Event("focus"));
+    await sleep(60);
+    assert(a.text(".sidebar .nav-hint").includes("Disk error"), "the reason stays");
+    assert.equal(a.s.shared[ROOT], undefined);
+    a.done();
   },
 
   async "changes that come from elsewhere"() {
