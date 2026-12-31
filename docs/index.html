@@ -4,12 +4,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TypeCast: a font manager for large libraries on Windows</title>
-<meta name="description" content="TypeCast is a free font manager for Windows. Tag and sort a large font library, inspect any font closely, and keep the same fonts on across all your PCs. Based on ZFontManager by TheHolyOneZ.">
+<meta name="description" content="TypeCast is a free font manager for Windows. Tag and sort a large font library, inspect any font closely, keep the same fonts on across all your PCs, and clean up the installed ones. Based on ZFontManager by TheHolyOneZ.">
 <link rel="canonical" href="https://crotalus65.github.io/TypeCast/">
 <link rel="icon" type="image/png" href="images/favicon.png">
 <meta property="og:type" content="website">
 <meta property="og:title" content="TypeCast: a font manager for large libraries on Windows">
-<meta property="og:description" content="Tag and sort a large font library, inspect any font closely, and keep the same fonts on across all your PCs.">
+<meta property="og:description" content="Tag and sort a large font library, inspect any font closely, keep the same fonts on across all your PCs, and clean up the installed ones.">
 <meta property="og:url" content="https://crotalus65.github.io/TypeCast/">
 <meta property="og:image" content="https://crotalus65.github.io/TypeCast/images/icon.png">
 <link rel="stylesheet" href="style.css">
@@ -31,7 +31,7 @@
     <p class="lead">TypeCast is a free font manager for Windows. It is a modified version of <a href="https://github.com/TheHolyOneZ/ZFontManager">ZFontManager</a> by <a href="https://github.com/TheHolyOneZ">TheHolyOneZ</a>.</p>
     <p class="actions">
       <a class="button" id="download" href="https://github.com/Crotalus65/TypeCast/releases/latest">Download for Windows</a>
-      <span class="meta">Version <span class="v">0.28.0</span>, <span class="mb">7</span> MB, 64-bit. No installer.</span>
+      <span class="meta">Version <span class="v">0.29.0</span>, <span class="mb">8</span> MB, 64-bit. No installer.</span>
     </p>
   </section>
 
@@ -74,13 +74,20 @@
       <p>TypeCast does this through one folder in OneDrive, kDrive or another sync app you already use. Your tags travel in the same folder.</p>
       <p>TypeCast itself never goes online. It has no account, no updater and no web fonts.</p>
     </article>
+    <article>
+      <h2>Clean up</h2>
+      <p><b>New in 0.29.0.</b> Clean fonts looks over the fonts that Windows has installed and lists what is wrong: files that are gone or damaged, a font installed twice, two versions that clash.</p>
+      <p>Safe fixes come checked. Where it takes judgment, you see the files side by side and choose. Nothing changes until you confirm the list, and Undo takes it back.</p>
+      <p>The fonts that came with Windows, Adobe’s fonts and your synced folder are left alone. It can also check a folder of fonts before you install them.</p>
+      <p>The cleaner has not yet been tried on a real Windows PC, only in a simulated one. Try one fix and its Undo before you do many.</p>
+    </article>
   </section>
 
   <section class="wrap cols" id="install">
     <h2>Install</h2>
     <div>
       <ol>
-        <li>Download <code>TypeCast-<span class="v">0.28.0</span>-Windows-x64-portable.zip</code> and extract all of it to a folder on a local drive.</li>
+        <li>Download <code>TypeCast-<span class="v">0.29.0</span>-Windows-x64-portable.zip</code> and extract all of it to a folder on a local drive.</li>
         <li>Run <code>TypeCast.exe</code> and add the folder where you keep your fonts.</li>
         <li>Turn on a font with its switch. The first time, TypeCast asks for your synced folder. Choose the same folder once on each of your other PCs.</li>
       </ol>
