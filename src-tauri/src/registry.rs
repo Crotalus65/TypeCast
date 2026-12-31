@@ -6,7 +6,8 @@ use std::ptr::null_mut;
 use windows_sys::Win32::Foundation::{ERROR_FILE_NOT_FOUND, ERROR_NO_MORE_ITEMS, ERROR_SUCCESS};
 use windows_sys::Win32::Graphics::Gdi::{AddFontResourceW, RemoveFontResourceW};
 use windows_sys::Win32::System::Registry::{
-    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegEnumValueW, RegOpenKeyExW, RegQueryValueExW,
+    RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegEnumKeyExW, RegEnumValueW, RegOpenKeyExW,
+    RegQueryValueExW,
     RegSetValueExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_READ, KEY_SET_VALUE,
     REG_EXPAND_SZ, REG_SZ,
 };
@@ -108,6 +109,113 @@ pub fn set_bytes(path: &str, name: &str, value: &[u8]) -> Result<(), String> {
         value,
     )
 }
+/// A value and its type, such as REG_SZ.
+pub fn typed(root: HKEY, path: &str, name: &str) -> Option<(u32, Vec<u8>)> {
+    let key = open(root, path, KEY_READ).ok()?;
+    let mut data = vec![0u8; 65_536];
+    let mut len = data.len() as u32;
+    let mut kind = 0u32;
+    let rc = unsafe {
+        RegQueryValueExW(
+            key.0,
+            wide(name).as_ptr(),
+            std::ptr::null(),
+            &mut kind,
+            data.as_mut_ptr(),
+            &mut len,
+        )
+    };
+    data.truncate(len as usize);
+    (rc == ERROR_SUCCESS).then_some((kind, data))
+}
+
+/// Every value of a key: name, type and data.
+pub fn values(root: HKEY, path: &str) -> Vec<(String, u32, Vec<u8>)> {
+    let Ok(key) = open(root, path, KEY_READ) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut name_buf = vec![0u16; 16_384];
+    let mut data_buf = vec![0u8; 65_536];
+    for index in 0.. {
+        let mut name_len = name_buf.len() as u32;
+        let mut data_len = data_buf.len() as u32;
+        let mut kind = 0u32;
+        let rc = unsafe {
+            RegEnumValueW(
+                key.0,
+                index,
+                name_buf.as_mut_ptr(),
+                &mut name_len,
+                null_mut(),
+                &mut kind,
+                data_buf.as_mut_ptr(),
+                &mut data_len,
+            )
+        };
+        if rc == ERROR_NO_MORE_ITEMS {
+            break;
+        }
+        if rc == ERROR_SUCCESS {
+            let name = String::from_utf16_lossy(&name_buf[..name_len as usize]);
+            out.push((name, kind, data_buf[..data_len as usize].to_vec()));
+        }
+    }
+    out
+}
+
+/// The names of the keys directly under a key.
+pub fn subkeys(root: HKEY, path: &str) -> Vec<String> {
+    let Ok(key) = open(root, path, KEY_READ) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut name_buf = vec![0u16; 512];
+    for index in 0.. {
+        let mut name_len = name_buf.len() as u32;
+        let rc = unsafe {
+            RegEnumKeyExW(
+                key.0,
+                index,
+                name_buf.as_mut_ptr(),
+                &mut name_len,
+                std::ptr::null(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+            )
+        };
+        if rc != ERROR_SUCCESS {
+            break;
+        }
+        out.push(String::from_utf16_lossy(&name_buf[..name_len as usize]));
+    }
+    out
+}
+
+/// The text of a string value.
+pub fn string(data: &[u8]) -> String {
+    decode(data)
+}
+
+/// Write a string to either root. All users needs administrator rights.
+pub fn write_text(
+    root: HKEY,
+    path: &str,
+    name: &str,
+    value: &str,
+    expand: bool,
+) -> Result<(), String> {
+    let data: Vec<u8> = wide(value).iter().flat_map(|w| w.to_le_bytes()).collect();
+    let key = open(root, path, KEY_SET_VALUE)?;
+    let kind = if expand { REG_EXPAND_SZ } else { REG_SZ };
+    let len = data.len() as u32;
+    match unsafe { RegSetValueExW(key.0, wide(name).as_ptr(), 0, kind, data.as_ptr(), len) } {
+        ERROR_SUCCESS => Ok(()),
+        rc => Err(format!("couldn't write to the registry (error {rc})")),
+    }
+}
+
 /// Fine if the value was not there.
 pub fn delete_value(root: HKEY, path: &str, name: &str) -> Result<(), String> {
     if bytes(root, path, name).is_none() {

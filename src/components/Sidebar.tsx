@@ -1,5 +1,7 @@
-import { ChevronDown, Library, Plus, Power, RefreshCw, Settings } from "lucide-react";
+import { BrushCleaning, ChevronDown, Library, Plus, Power, RefreshCw, Settings } from "lucide-react";
 import type { PointerEvent, ReactNode } from "react";
+import { cleaner } from "../clean/api";
+import { toast } from "../design/primitives/Toast";
 import { number } from "../lib/text";
 import { familiesOf } from "../lib/library";
 import { familiesOn, SIDEBAR, treesOf, useFontStore, type Nav } from "../state/fontStore";
@@ -106,6 +108,14 @@ export function Sidebar() {
           <TagsPanel />
         </Section>
       </div>
+      <button
+        className="nav-row"
+        title="Find broken, doubled and clashing fonts, in a window of its own"
+        onClick={() => void cleaner.open().catch((e) => toast.error("Couldn’t open the cleaner.", String(e)))}
+      >
+        <BrushCleaning size={16} strokeWidth={1.5} />
+        <span className="nav-label">Clean fonts…</span>
+      </button>
       <NavRow nav={{ kind: "settings" }} icon={<Settings size={16} strokeWidth={1.5} />} label="Settings" />
       <div
         className="edge edge-right"

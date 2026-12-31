@@ -1,9 +1,11 @@
 mod activation;
 mod bin;
+mod cleaner;
 mod diag;
 mod export;
 mod font_types;
 mod local;
+mod names;
 mod parser;
 mod proof;
 mod registry;
@@ -644,6 +646,37 @@ fn starts_hidden(hidden: State<Hidden>) -> bool {
     hidden.0
 }
 
+/// A window that shows TypeCast's own pages and nothing else.
+fn own_window<M: Manager<tauri::Wry>>(
+    manager: &M,
+    config: &tauri::utils::config::WindowConfig,
+) -> tauri::Result<tauri::WebviewWindow> {
+    tauri::WebviewWindowBuilder::from_config(manager, config)?
+        .on_navigation(|url| {
+            (matches!(url.scheme(), "http" | "https")
+                && url.host_str() == Some("tauri.localhost")
+                && url.port().is_none())
+                || url.scheme() == "tauri" && url.host_str() == Some("localhost")
+                || cfg!(debug_assertions)
+                    && url.host_str() == Some("localhost")
+                    && url.port() == Some(1420)
+        })
+        .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
+        .build()
+}
+
+/// The same interface size as in the main window.
+fn set_zoom_for(app: &tauri::AppHandle, window: &tauri::WebviewWindow) {
+    let pref = app
+        .state::<Store>()
+        .0
+        .lock()
+        .ok()
+        .and_then(|s| s.prefs.get("uiScale").and_then(|v| v.as_f64()))
+        .map(|s| s.clamp(0.5, 2.0));
+    let _ = fit_window_scale_only(window, pref);
+}
+
 fn close_to_tray_enabled(app: &tauri::AppHandle) -> bool {
     app.try_state::<Store>()
         .and_then(|store| {
@@ -684,7 +717,16 @@ fn build_tray(app: &tauri::AppHandle) -> tauri::Result<()> {
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
             "show" => show_main(app),
-            "quit" => app.exit(0),
+            "quit" => {
+                // Quitting half way through a fix would leave it half done.
+                if app.state::<cleaner::commands::Cleaner>().busy() {
+                    if let Some(w) = app.get_webview_window(cleaner::commands::WINDOW) {
+                        let _ = w.set_focus();
+                    }
+                } else {
+                    app.exit(0);
+                }
+            }
             _ => {}
         })
         .on_tray_icon_event(|tray, event| {
@@ -733,6 +775,16 @@ const DAMAGED: &str = "TypeCast can't read the file with your tags, notes and se
     The damaged file stays in the same folder, as state.damaged.json.";
 
 pub fn run() {
+    // The copy that does the all-users part of a fix: one job, then gone.
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|a| a == cleaner::helper::FLAG) {
+        let job = args.next().and_then(|a| a.into_string().ok());
+        let hash = args.next().and_then(|a| a.into_string().ok());
+        std::process::exit(match (job, hash) {
+            (Some(job), Some(hash)) => cleaner::helper::run(&job, &hash),
+            _ => 1,
+        });
+    }
     if let Err(e) = store::prepare_profile() {
         return stop_with(&e);
     }
@@ -773,24 +825,13 @@ pub fn run() {
             store::app_data_dir().join("scan-cache.json"),
         ))
         .manage(watcher::WatchHandle(std::sync::Mutex::new(None)))
+        .manage(cleaner::commands::Cleaner::default())
         .setup(move |app| {
             synced::start(app.handle());
             let tray_ok = build_tray(app.handle()).is_ok();
             // Without a tray icon there would be no way to open the window.
             app.manage(Hidden(background && tray_ok));
-            let window =
-                tauri::WebviewWindowBuilder::from_config(app, &app.config().app.windows[0])?
-                    .on_navigation(|url| {
-                        (matches!(url.scheme(), "http" | "https")
-                            && url.host_str() == Some("tauri.localhost")
-                            && url.port().is_none())
-                            || url.scheme() == "tauri" && url.host_str() == Some("localhost")
-                            || cfg!(debug_assertions)
-                                && url.host_str() == Some("localhost")
-                                && url.port() == Some(1420)
-                    })
-                    .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-                    .build()?;
+            let window = own_window(app, &app.config().app.windows[0])?;
             window.set_title("TypeCast")?;
             if let Some(window) = app.get_webview_window("main") {
                 fit_window(&window, ui_scale_pref);
@@ -801,11 +842,21 @@ pub fn run() {
                 let handle = app.handle().clone();
                 window.on_window_event(move |event| {
                     if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                        let cleaner = handle.get_webview_window(cleaner::commands::WINDOW);
                         if tray_ok && close_to_tray_enabled(&handle) {
                             api.prevent_close();
                             if let Some(w) = handle.get_webview_window("main") {
                                 let _ = w.hide();
                             }
+                        } else if handle.state::<cleaner::commands::Cleaner>().busy() {
+                            // Quitting half way through a fix would leave it
+                            // half done.
+                            api.prevent_close();
+                            if let Some(w) = cleaner {
+                                let _ = w.set_focus();
+                            }
+                        } else if let Some(w) = cleaner {
+                            let _ = w.close();
                         }
                     }
                 });
@@ -853,6 +904,18 @@ pub fn run() {
             computer_name,
             portable_dir,
             set_ui_scale,
+            cleaner::commands::cleaner_open,
+            cleaner::commands::cleaner_scan,
+            cleaner::commands::cleaner_plan,
+            cleaner::commands::cleaner_fix,
+            cleaner::commands::cleaner_undo,
+            cleaner::commands::cleaner_clear,
+            cleaner::commands::cleaner_ignore,
+            cleaner::commands::cleaner_unignore,
+            cleaner::commands::cleaner_overview,
+            cleaner::commands::cleaner_folder,
+            cleaner::commands::cleaner_set_aside,
+            cleaner::commands::cleaner_caches,
             get_prefs,
             set_prefs,
             get_folders,

@@ -1,12 +1,13 @@
-# TypeCast 0.28.0
+# TypeCast 0.29.0
 
 **Website and download:** https://crotalus65.github.io/TypeCast/
 
-A font manager for Windows, for people with a large font library. TypeCast does three things:
+A font manager for Windows, for people with a large font library. TypeCast does four things:
 
-- **Curate and categorize.** Point it at your font folders and tag families, single files or whole folders. It never moves or renames your files.
+- **Curate and categorize.** Point it at your font folders and tag families, single files or whole folders. It never moves or renames your files on its own.
 - **Inspect.** See any font in your own words, as a full paragraph at true size, with all of its styles, characters and OpenType features, or as a printed sheet. The font doesn't have to be on.
 - **Keep the same fonts on everywhere.** One switch turns a font on or off on all your PCs, through one folder in OneDrive, kDrive or another sync app.
+- **Clean up.** Find what is wrong with the fonts that Windows has installed, such as doubles, leftover entries and damaged files, and fix what you check, with Undo.
 
 ## Credit
 
@@ -14,7 +15,7 @@ A font manager for Windows, for people with a large font library. TypeCast does 
 
 The original runs on Linux, Windows and macOS, speaks ten languages, and does much more, such as browsing and downloading free fonts and working with Photoshop and Affinity. If you want any of that, [get ZFontManager](https://zsync.eu/zfontmanager/). TypeCast is for Windows only, in English only, and does less on purpose.
 
-TypeCast is not an official release of ZFontManager. It was last changed on December 26, 2026, and doesn't include the changes in ZFontManager 0.21.2 or later. Please report problems with TypeCast [here](https://github.com/Crotalus65/TypeCast/issues), not to the original project.
+TypeCast is not an official release of ZFontManager. It was last changed on December 30, 2026, and doesn't include the changes in ZFontManager 0.21.2 or later. Please report problems with TypeCast [here](https://github.com/Crotalus65/TypeCast/issues), not to the original project.
 
 [Crotalus65](https://github.com/Crotalus65) directs this version. The changes were written by AI assistants: Claude, ChatGPT and Kimi.
 
@@ -22,13 +23,27 @@ TypeCast is free software under the GNU General Public License, version 3, like 
 
 ## Download
 
-**[Get the latest release](https://github.com/Crotalus65/TypeCast/releases/latest)** and pick `TypeCast-<version>-Windows-x64-portable.zip`. It is about 7 MB and there is no installer.
+**[Get the latest release](https://github.com/Crotalus65/TypeCast/releases/latest)** and pick `TypeCast-<version>-Windows-x64-portable.zip`. It is about 8 MB and there is no installer.
 
 1. Extract the whole ZIP to a folder on a local drive that you can write to. Keep `TypeCast.exe`, `WebView2Loader.dll` and `portable.txt` together.
 2. Run `TypeCast.exe` and add the folder where you keep your fonts.
 3. The program is not code-signed, so Windows may show "Windows protected your PC" the first time. Choose **More info**, then **Run anyway**. The release page lists SHA-256 checksums.
 
 TypeCast needs 64-bit Windows and the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and of up-to-date Windows 10 PCs. [README.txt](README.txt) is the manual, and says how to upgrade from an earlier version.
+
+## Changes in 0.29.0
+
+**Clean fonts**, above Settings in the sidebar, opens a window that looks at the fonts that Windows has installed and at its two font folders, and lists what is wrong:
+
+- **Safe to fix**, checked in advance: entries for files that are gone, damaged files, a font installed twice and spare copies of installed fonts.
+- **You choose**, never checked in advance: two versions of a font, a family installed as TrueType and OpenType or as variable and separate styles, a font installed from a passing place such as Downloads, a font that Windows hasn't loaded and fonts that another program brought. The files are shown side by side, each in its own letters.
+- **For your information**: missing fonts of Windows, files that aren't installed, substitutions and old font formats. Nothing there is changed.
+
+Nothing changes until you have seen the list of changes and confirmed it. Files that a fix takes away go to a quarantine, and **Undo last fix** puts entries and files back. Changes to the list for all users need Windows' approval. TypeCast itself keeps running without administrator rights.
+
+Under **Tools** you can check a folder of fonts before installing them, find doubles in a folder, and clear the font caches of Windows, GIMP and Inkscape.
+
+The cleaner leaves alone the fonts that came with Windows, Adobe's fonts, the synced folder and fonts that you have switched off in TypeCast.
 
 ## Changes in 0.28.0
 
@@ -107,13 +122,14 @@ cargo build --locked --release --manifest-path src-tauri/Cargo.toml
 
 Copy `src-tauri\target\release\typecast.exe` to a new folder as `TypeCast.exe`. Put `portable.txt` next to it, with README.txt, LICENSE and THIRD-PARTY-NOTICES.txt, and the loader DLL if your toolchain needs it. Keep the `data` folder when you upgrade an existing copy.
 
-The distributed executable was cross-compiled on Linux with Rust 1.100.1, the `x86_64-pc-windows-gnu` target, MinGW-w64 and the release profile (optimization level 2, symbols stripped). Tauri generated the application resources. The GNU build needs WebView2Loader.dll beside the EXE. The included x64 loader comes from webview2-com-sys 0.39.1. A native MSVC build can link its loader statically.
+The distributed executable was cross-compiled on Linux with Rust 1.97.1, the standard library built from its source, the `x86_64-pc-windows-gnu` target, MinGW-w64 and the release profile (optimization level 2, symbols stripped). Tauri generated the application resources. The GNU build needs WebView2Loader.dll beside the EXE. The included x64 loader comes from webview2-com-sys 0.39.1. A native MSVC build can link its loader statically.
 
 ## Checks
 
 ```powershell
 pnpm test
 cargo test --locked --manifest-path tests/sync-core/Cargo.toml
+cargo test --locked --manifest-path tests/cleaner-core/Cargo.toml
 npm ci --prefix tests/ui
 node tests/ui/portable.cjs
 cargo test --locked --lib --manifest-path src-tauri/Cargo.toml
@@ -123,6 +139,7 @@ Build the interface first.
 
 - `pnpm test` covers the logic behind switches, selections, tags, folders, text files and proof sheets.
 - `tests/sync-core` runs the reconciliation engine, the profile decoder and the tag exchange against temporary folders and a simulated registry, on Windows or Linux. Set `ZFM_TEST_FONT` to a TrueType file if Arial on Windows or DejaVu Sans on Linux is missing.
+- `tests/cleaner-core` runs what the cleaner decides and how it changes and takes back, on made-up lists of fonts and against temporary folders, on Windows or Linux.
 - `tests/ui` runs the production interface in a simulated page with a stand-in for Windows: first use, a selection across folders, the sample paragraph, families and single fonts, turning off and deleting, active fonts of other programs and of Windows, hiding, tags from two PCs, new family names, the character filter, an upgrade, changes from another PC and failures. Add part of a scenario's name to run only that one.
 - The tests in `src-tauri` need Windows. They work in temporary folders, and with registry values that they remove again. Use a disposable account all the same.
 
@@ -144,6 +161,9 @@ Build the interface first.
 | Copying into and out of the synced folder | `src-tauri/src/synced_files.rs` |
 | Keeping Windows in step with the synced folder | `src-tauri/src/sync_core.rs`, `synced.rs` |
 | Registry, start-up entry, Recycle Bin | `src-tauri/src/registry.rs`, `startup.rs`, `bin.rs` |
+| The cleaner's window | `src/clean/` |
+| What is wrong with the installed fonts | `src-tauri/src/cleaner/analyze.rs`, `rules.rs` |
+| Fixing, quarantine and Undo | `src-tauri/src/cleaner/apply.rs`, `commands.rs`, `helper.rs` |
 
 `synced_files.rs` is the only code that writes fonts to the synced folder. It writes a temporary file and renames it, so that neither the sync app nor another PC ever sees half a font. The synchronizer treats the folder as read-only. It keeps one verified copy of each file under `%LOCALAPPDATA%\Microsoft\Windows\Fonts\ZFM-Local`, named after its SHA-256 digest, and registers that copy for the current user. A replacement is registered before the old copy is retired. If the folder is unavailable, the last copies stay on.
 
@@ -152,6 +172,8 @@ Build the interface first.
 `C:\Windows\Fonts` holds the fonts of Windows and those that other programs installed for all users. `shipped.rs` calls a font part of Windows if the account TrustedInstaller owns the file, or if the file has a second name, as everything in the component store (WinSxS) does. If Windows doesn't answer, it counts as part of Windows.
 
 A browser takes the characters that a font lacks from other fonts. So `missing.ts` puts a tiny font behind each one, with an empty box for every character. To find out what is missing, it measures the text twice, once with that font and once with one whose boxes are wider. `tools/missing-font.py` makes both.
+
+The cleaner writes each change to a journal before it makes it, and Undo reads the journal backwards. A file is copied to the quarantine and the copy is compared before the original goes. Changes to `HKEY_LOCAL_MACHINE` and to `C:\Windows\Fonts` are made by a second copy of TypeCast that Windows asks you to approve. It does one job and ends. It only takes entries off the list for all users, sets aside files in `C:\Windows\Fonts` that didn't come with Windows, takes such changes back and clears the font caches. The window sends it names of problems from the last scan, not paths.
 
 File handling is limited to local paths. Links, junctions, network drives and online-only files outside the synced folder are refused before they are opened. The interface can only navigate within itself, and TypeCast opens no network connections.
 
@@ -163,13 +185,16 @@ File handling is limited to local paths. Links, junctions, network drives and on
 - `TypeCast-Tags.json` and tag exports are still version 1. New in 0.27.2 is `seen` in `TypeCast-Tags.json`: how many times each PC has written the file, under the PC's name. That shows whether a file includes a PC's own last change. Earlier versions ignore it. Library backups are version 3. All earlier versions can be imported, also from ZFontManager and Character Witness 0.3.
 - Tag edits are merged against the last version that both sides agreed on, so removals travel too. If the same field changed on both sides, the local edit wins. A damaged or missing shared file is left alone until someone asks for a new one in Settings.
 - Folder names and registry names from ZFontManager stay as they are, so existing fonts keep working.
+- The cleaner keeps its records in `%LOCALAPPDATA%\TypeCast\Cleaner`, on each PC, not in the portable folder: what was fixed, the quarantine, the last 20 copies of the font lists as `.reg` files, and the problems you told it not to list again. **Clear cleaned fonts** empties the quarantine.
 
 ## What has been checked
 
-The Windows program and its tests were cross-compiled. 70 JavaScript tests, 32 engine tests, 36 tests of the Windows code and 14 simulated interface scenarios pass. The tests of the Windows code ran under Wine 9.
+The Windows program and its tests were cross-compiled. 70 JavaScript tests, 32 engine tests, 39 cleaner tests, 42 tests of the Windows code and 14 simulated interface scenarios pass. The tests of the Windows code ran under Wine 9.
+
+For 0.29.0, the cleaner was run under Wine against a font list and folders with planted problems: it found them, fixed them and put everything back with Undo, and its window was walked through in Chrome against that code. Under Wine there is no real Windows approval prompt, and the helper ran without one.
 
 For 0.27.1, the complete interface was also run in Chrome against the real Windows code under Wine: upgrades from 0.25.3 and 0.26.0, the Sample window and its switch, two PCs with a simulated sync app between them, changes made while offline, a move to another synced folder, printing, deleting, backup and files that change on disk. In those runs, a plain folder stood in for the Recycle Bin.
 
 For the sample paragraph, the line breaks on the screen and on the page were compared for seven fonts at different sizes, and the list of missing characters was compared with the character tables of 295 fonts.
 
-Still to be checked on a real Windows PC: which fonts are marked OS and which Other program, Show in File Explorer with a comma in the name, the browser engine without SmartScreen, the window and the notification area icon in WebView2, the file picker of the Sample window, the print window and printers, the Recycle Bin, and OneDrive or kDrive with online-only files.
+Still to be checked on a real Windows PC: the cleaner, above all what it reports on a PC in daily use, the approval prompt, and fixing and Undo. Also still to be checked: which fonts are marked OS and which Other program, Show in File Explorer with a comma in the name, the browser engine without SmartScreen, the window and the notification area icon in WebView2, the file picker of the Sample window, the print window and printers, the Recycle Bin, and OneDrive or kDrive with online-only files.

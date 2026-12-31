@@ -1,8 +1,9 @@
-TypeCast 0.28.0
+TypeCast 0.29.0
 Windows x64 portable edition
 
-TypeCast shows you all your fonts, lets you pick the right ones, and keeps
-the same set turned on across your PCs.
+TypeCast shows you all your fonts, lets you pick the right ones, keeps the
+same set turned on across your PCs, and cleans up the fonts that Windows has
+installed.
 
 Upgrading from an earlier version
 
@@ -32,7 +33,7 @@ Starting on a new PC
    Keep TypeCast.exe, WebView2Loader.dll and portable.txt together.
 2. Start TypeCast.exe and add the folder where you keep your fonts.
    TypeCast lists every font in it and in its subfolders. It never moves,
-   renames or changes your files, and deletes one only when you say so.
+   renames, changes or deletes your files unless you tell it to.
 3. Turn on a font with its switch. The first time, TypeCast asks for your
    synced folder. Read "The same fonts on all your PCs" below.
 
@@ -212,6 +213,59 @@ Delete always asks first and lists the files. They go to the Windows Recycle
 Bin. Fonts that an earlier version kept in its own Trash are listed in
 Settings, where you can put them back.
 
+Cleaning up the installed fonts
+
+Clean fonts, above Settings in the sidebar, opens a window of its own. It
+looks at the fonts that Windows has installed, and at the two Windows font
+folders: C:\Windows\Fonts, for all users, and your own, under
+%LOCALAPPDATA%\Microsoft\Windows\Fonts. Looking changes nothing, except
+that a file which was still in use during an earlier fix is deleted now.
+
+What it finds comes in three groups.
+
+- Safe to fix. These are checked for you. Entries for files that are gone,
+  damaged files, the same font installed twice and spare copies of fonts
+  that are installed.
+- You choose. Nothing here is checked for you. Two versions of one font, a
+  family installed both as TrueType and as OpenType or both as a variable font
+  and as separate styles, fonts installed from a passing place such as your
+  Downloads folder, fonts that Windows hasn't loaded, and fonts that another
+  program brought along. Open Compare to see the files side by side, each in
+  its own letters, and pick the one to keep.
+- For your information. Nothing here is changed.
+
+To fix, check the problems and click Fix. TypeCast lists every change and
+waits for you to confirm. If something changes for all users, Windows asks
+for your approval. If you say no, nothing is changed.
+
+Undo last fix takes back the newest fix. Click it again for the one before.
+Files that a fix takes away are not deleted. They go to a quarantine on this
+PC, outside the TypeCast folder and outside your synced folder. When you are
+sure, Clear cleaned fonts deletes them for good, and those fixes can't be
+undone after that.
+
+Don't list this again, under a problem's details, hides it. Tools, Ignored
+problems brings it back.
+
+Under Tools:
+
+- Check fonts before installing. Choose a folder, and see for each font
+  whether it is new, installed already, installed in another version or
+  broken.
+- Find doubles in a folder. Choose a folder to see identical files, and fonts
+  that are there in several versions. Nothing is checked for you. Check what
+  you don't need and click Set aside. One copy of each set of identical files
+  always stays, and a font installed from that folder can't be moved. Choose
+  your font library or a part of it. A folder that holds Windows' own font
+  folders, such as your whole user folder, is refused.
+- Clear font caches. For when a program shows old, missing or garbled fonts.
+  Windows asks for approval. Restart the computer afterwards.
+
+The cleaner leaves alone the fonts that came with Windows, Adobe's own fonts,
+your synced folder and the fonts that you have switched off in TypeCast.
+
+Export report saves what was found as a text file.
+
 Backup
 
 Settings, Save backup writes your tags and notes to one file. Add from
@@ -260,4 +314,4 @@ https://github.com/Crotalus65/TypeCast/issues, not to the original project.
 
 TypeCast is free software under the GNU General Public License, version 3.
 See LICENSE and THIRD-PARTY-NOTICES.txt. The source code comes separately, as
-TypeCast-0.28.0-Source.zip.
+TypeCast-0.29.0-Source.zip.
