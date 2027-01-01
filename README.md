@@ -1,4 +1,4 @@
-# TypeCast 0.29.0
+# TypeCast 0.29.1
 
 **Website and download:** https://crotalus65.github.io/TypeCast/
 
@@ -15,7 +15,7 @@ A font manager for Windows, for people with a large font library. TypeCast does 
 
 The original runs on Linux, Windows and macOS, speaks ten languages, and does much more, such as browsing and downloading free fonts and working with Photoshop and Affinity. If you want any of that, [get ZFontManager](https://zsync.eu/zfontmanager/). TypeCast is for Windows only, in English only, and does less on purpose.
 
-TypeCast is not an official release of ZFontManager. It was last changed on December 30, 2026, and doesn't include the changes in ZFontManager 0.21.2 or later. Please report problems with TypeCast [here](https://github.com/Crotalus65/TypeCast/issues), not to the original project.
+TypeCast is not an official release of ZFontManager. It was last changed on December 31, 2026, and doesn't include the changes in ZFontManager 0.21.2 or later. Please report problems with TypeCast [here](https://github.com/Crotalus65/TypeCast/issues), not to the original project.
 
 [Crotalus65](https://github.com/Crotalus65) directs this version. The changes were written by AI assistants: Claude, ChatGPT and Kimi.
 
@@ -30,6 +30,10 @@ TypeCast is free software under the GNU General Public License, version 3, like 
 3. The program is not code-signed, so Windows may show "Windows protected your PC" the first time. Choose **More info**, then **Run anyway**. The release page lists SHA-256 checksums.
 
 TypeCast needs 64-bit Windows and the Microsoft Edge WebView2 Runtime, which is part of Windows 11 and of up-to-date Windows 10 PCs. [README.txt](README.txt) is the manual, and says how to upgrade from an earlier version.
+
+## Changes in 0.29.1
+
+**Right-clicking in a text box** now offers only the usual editing commands, such as Undo, Cut, Copy, Paste and Select all. Before, the browser engine added its own, such as Emoji and Import passwords. Selected text offers Copy.
 
 ## Changes in 0.29.0
 
@@ -189,7 +193,9 @@ File handling is limited to local paths. Links, junctions, network drives and on
 
 ## What has been checked
 
-The Windows program and its tests were cross-compiled. 70 JavaScript tests, 32 engine tests, 39 cleaner tests, 42 tests of the Windows code and 14 simulated interface scenarios pass. The tests of the Windows code ran under Wine 9.
+The Windows program and its tests were cross-compiled. 70 JavaScript tests, 32 engine tests, 39 cleaner tests, 45 tests of the Windows code and 14 simulated interface scenarios pass. The tests of the Windows code ran under Wine 9.
+
+The 0.29.1 change to the right-click menu works only with the Edge engine on real Windows, so it has not been tried there. Tests cover which entries it keeps.
 
 For 0.29.0, the cleaner was run under Wine against a font list and folders with planted problems: it found them, fixed them and put everything back with Undo, and its window was walked through in Chrome against that code. Under Wine there is no real Windows approval prompt, and the helper ran without one.
 

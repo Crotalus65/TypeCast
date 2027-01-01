@@ -1,4 +1,4 @@
-TypeCast 0.29.0
+TypeCast 0.29.1
 Windows x64 portable edition
 
 TypeCast shows you all your fonts, lets you pick the right ones, keeps the
@@ -314,4 +314,4 @@ https://github.com/Crotalus65/TypeCast/issues, not to the original project.
 
 TypeCast is free software under the GNU General Public License, version 3.
 See LICENSE and THIRD-PARTY-NOTICES.txt. The source code comes separately, as
-TypeCast-0.29.0-Source.zip.
+TypeCast-0.29.1-Source.zip.

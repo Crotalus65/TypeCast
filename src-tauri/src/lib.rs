@@ -18,6 +18,7 @@ mod sync_core;
 mod synced;
 mod synced_files;
 mod tag_io;
+mod text_menu;
 mod watched;
 mod watcher;
 
@@ -651,7 +652,7 @@ fn own_window<M: Manager<tauri::Wry>>(
     manager: &M,
     config: &tauri::utils::config::WindowConfig,
 ) -> tauri::Result<tauri::WebviewWindow> {
-    tauri::WebviewWindowBuilder::from_config(manager, config)?
+    let window = tauri::WebviewWindowBuilder::from_config(manager, config)?
         .on_navigation(|url| {
             (matches!(url.scheme(), "http" | "https")
                 && url.host_str() == Some("tauri.localhost")
@@ -662,7 +663,9 @@ fn own_window<M: Manager<tauri::Wry>>(
                     && url.port() == Some(1420)
         })
         .on_new_window(|_, _| tauri::webview::NewWindowResponse::Deny)
-        .build()
+        .build()?;
+    text_menu::trim(&window);
+    Ok(window)
 }
 
 /// The same interface size as in the main window.
